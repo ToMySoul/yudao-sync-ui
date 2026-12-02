@@ -1,0 +1,6 @@
+{
+  "name": "数联同步中心 · 企业级数据源同步平台",
+  "description": "面向PC Web端的企业级数据源同步与集成管理平台，支持数据表映射、数据库SQL查询、HTTP/HTTPS API接口三种对接方式，完整覆盖数据源管理、数据同步、功能模块与接口、字段映射、同步规则、执行记录与审计日志。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
