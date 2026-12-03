@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Code2,
+  Check,
+  Copy,
   Eye,
-  Globe,
   Loader2,
   RotateCw,
   Search,
-  TableProperties,
   X,
 } from 'lucide-react';
 import { ExecutionRecord, IntegrationMode } from '../types/sync';
+import { copyToClipboard } from '../utils/clipboard';
+import { ModeBadge } from './ui/ModeBadge';
+import { SlideOverDrawer } from './ui/SlideOverDrawer';
+import { StatStrip } from './ui/StatStrip';
 
 interface ExecutionLogsViewProps {
   records: ExecutionRecord[];
@@ -17,36 +20,8 @@ interface ExecutionLogsViewProps {
   initialTaskFilter?: string | null;
   onClearInitialFilter?: () => void;
   onRetryTask: (taskId: string) => Promise<void>;
+  onNotify?: (type: 'success' | 'error' | 'info', message: string) => void;
 }
-
-const MODE_META: Record<
-  IntegrationMode,
-  {
-    label: string;
-    badgeClass: string;
-    iconClass: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }
-> = {
-  table_mapping: {
-    label: '数据表映射',
-    badgeClass: 'bg-blue-50 text-blue-700',
-    iconClass: 'text-blue-600',
-    icon: TableProperties,
-  },
-  sql_query: {
-    label: 'SQL 查询',
-    badgeClass: 'bg-amber-50 text-amber-700',
-    iconClass: 'text-amber-600',
-    icon: Code2,
-  },
-  api_http: {
-    label: 'API 接口',
-    badgeClass: 'bg-emerald-50 text-emerald-700',
-    iconClass: 'text-emerald-600',
-    icon: Globe,
-  },
-};
 
 export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
   records,
@@ -54,11 +29,13 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
   initialTaskFilter,
   onClearInitialFilter,
   onRetryTask,
+  onNotify,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | ExecutionRecord['status']>('all');
   const [modeFilter, setModeFilter] = useState<'all' | IntegrationMode>('all');
   const [searchQuery, setSearchQuery] = useState(initialTaskFilter ?? '');
   const [selectedRecord, setSelectedRecord] = useState<ExecutionRecord | null>(null);
+  const [logsCopied, setLogsCopied] = useState(false);
 
   useEffect(() => {
     if (initialTaskFilter) {
@@ -81,7 +58,10 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
 
   const stats = useMemo(() => {
     const total = records.length;
-    const okCount = records.filter((r) => r.status === 'success' || r.status === 'partial').length;
+    const successCount = records.filter((r) => r.status === 'success').length;
+    const partialCount = records.filter((r) => r.status === 'partial').length;
+    const failedCount = records.filter((r) => r.status === 'failed').length;
+    const okCount = successCount + partialCount;
     const totalRows = records.reduce((acc, r) => acc + r.insertCount + r.updateCount, 0);
     const avgDuration = total
       ? Math.round(records.reduce((acc, r) => acc + r.durationMs, 0) / total)
@@ -89,6 +69,9 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
     const dirtyTotal = records.reduce((acc, r) => acc + r.dirtyCount, 0);
     return {
       total,
+      successCount,
+      partialCount,
+      failedCount,
       successRate: total ? ((okCount / total) * 100).toFixed(1) : '100.0',
       totalRows,
       avgDuration,
@@ -97,7 +80,7 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
   }, [records]);
 
   const statusLabel = (s: ExecutionRecord['status']) =>
-    s === 'success' ? '执行成功' : s === 'partial' ? '部分成功（含脏数据）' : s === 'failed' ? '执行失败' : '执行中';
+    s === 'success' ? '执行成功' : s === 'partial' ? '部分成功' : s === 'failed' ? '执行失败' : '执行中';
 
   const statusColor = (s: ExecutionRecord['status']) =>
     s === 'success'
@@ -108,61 +91,73 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
           ? 'text-red-600'
           : 'text-blue-600';
 
-  return (
-    <div className="space-y-5">
-      {/* KPI strip */}
-      <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] grid grid-cols-4 divide-x divide-slate-200/80">
-        <div className="px-5 py-3.5">
-          <div className="text-xs text-slate-500">累计执行批次</div>
-          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-slate-900">{stats.total}</div>
-        </div>
-        <div className="px-5 py-3.5">
-          <div className="text-xs text-slate-500">批次完成率</div>
-          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-emerald-700">
-            {stats.successRate}%
-          </div>
-        </div>
-        <div className="px-5 py-3.5">
-          <div className="text-xs text-slate-500">有效写入总行数</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-xl font-semibold font-mono tabular-nums text-slate-900">
-              {stats.totalRows.toLocaleString()}
-            </span>
-            <span className="text-xs text-slate-400 tabular-nums">脏数据 {stats.dirtyTotal}</span>
-          </div>
-        </div>
-        <div className="px-5 py-3.5">
-          <div className="text-xs text-slate-500">平均同步耗时</div>
-          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-slate-900">
-            {(stats.avgDuration / 1000).toFixed(2)}s
-          </div>
-        </div>
-      </div>
+  const handleCopyLogs = async (rec: ExecutionRecord) => {
+    const ok = await copyToClipboard(rec.logs.join('\n'));
+    if (ok) {
+      setLogsCopied(true);
+      onNotify?.('success', `已复制批次 ${rec.id} 的运行时日志`);
+      window.setTimeout(() => setLogsCopied(false), 1800);
+    } else {
+      onNotify?.('error', '当前环境限制剪贴板写入，请手动选中日志内容复制');
+    }
+  };
 
-      {/* Main records table */}
+  return (
+    <div className="space-y-4">
+      <StatStrip
+        items={[
+          { label: '累计执行批次', value: stats.total },
+          {
+            label: '批次完成率',
+            value: `${stats.successRate}%`,
+            valueClassName: 'text-emerald-700',
+          },
+          {
+            label: '有效写入行数',
+            value: stats.totalRows.toLocaleString(),
+            subtext: `脏数据 ${stats.dirtyTotal}`,
+          },
+          {
+            label: '平均同步耗时',
+            value: `${(stats.avgDuration / 1000).toFixed(2)}s`,
+          },
+        ]}
+      />
+
       <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <div className="inline-flex items-center gap-1 p-1 bg-slate-100/90 rounded-lg">
               {(
                 [
-                  { id: 'all', label: '全部状态' },
-                  { id: 'success', label: '成功' },
-                  { id: 'partial', label: '部分成功' },
-                  { id: 'failed', label: '失败' },
-                ] as Array<{ id: 'all' | ExecutionRecord['status']; label: string }>
+                  { id: 'all', label: '全部', count: stats.total },
+                  { id: 'success', label: '成功', count: stats.successCount },
+                  { id: 'partial', label: '部分成功', count: stats.partialCount },
+                  { id: 'failed', label: '失败', count: stats.failedCount },
+                ] as Array<{ id: 'all' | ExecutionRecord['status']; label: string; count: number }>
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all whitespace-nowrap ${
                     statusFilter === tab.id
                       ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  <span
+                    className={`font-mono tabular-nums text-[11px] ${
+                      tab.id === 'failed' && tab.count > 0
+                        ? 'text-red-600 font-semibold'
+                        : statusFilter === tab.id
+                          ? 'text-blue-600'
+                          : 'text-slate-500'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
                 </button>
               ))}
             </div>
@@ -170,6 +165,7 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
             <select
               value={modeFilter}
               onChange={(e) => setModeFilter(e.target.value as 'all' | IntegrationMode)}
+              aria-label="按对接方式筛选"
               className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-700"
             >
               <option value="all">全部对接方式</option>
@@ -180,16 +176,17 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
           </div>
 
           <div className="relative w-64">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
+              aria-label="搜索执行记录"
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 if (!e.target.value) onClearInitialFilter?.();
               }}
               placeholder="搜索批次号、任务或数据源..."
-              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-500 transition-colors"
             />
             {searchQuery && (
               <button
@@ -198,8 +195,9 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
                   setSearchQuery('');
                   onClearInitialFilter?.();
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
                 title="清除搜索"
+                aria-label="清除搜索"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -210,16 +208,16 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="py-2.5 pl-5 pr-3 whitespace-nowrap">任务名称</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">批次号</th>
+              <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-medium text-slate-600">
+                <th className="py-2.5 pl-5 pr-3 whitespace-nowrap">批次号</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">任务名称</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">对接方式</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">触发方式</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">开始时间</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">执行状态</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">读取</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">新增</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">更新</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">读取行数</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">新增行数</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">更新行数</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">脏数据</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">耗时</th>
                 <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap sticky right-0 z-10 bg-slate-50/95 border-l border-slate-200/60">
@@ -251,23 +249,31 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
               ) : (
                 filtered.map((rec) => {
                   const isRunning = Boolean(runningTaskIds[rec.taskId]);
-                  const modeMeta = MODE_META[rec.integrationMode];
-                  const ModeIcon = modeMeta.icon;
                   return (
                     <tr key={rec.id} className="group hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3.5 pl-5 pr-3 align-middle max-w-[200px]">
-                        <div className="text-sm font-semibold text-slate-900 truncate" title={rec.taskName}>{rec.taskName}</div>
+                      <td className="py-3.5 pl-5 pr-3 align-middle whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRecord(rec)}
+                          className="font-mono text-xs text-slate-600 hover:text-blue-700 transition-colors"
+                        >
+                          {rec.id}
+                        </button>
                       </td>
-                      <td className="py-3.5 px-3 align-middle whitespace-nowrap font-mono text-xs text-slate-500">
-                        {rec.id}
+                      <td className="py-3.5 px-3 align-middle max-w-[200px]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRecord(rec)}
+                          title={rec.taskName}
+                          className="block w-full text-left text-sm font-semibold text-slate-900 hover:text-blue-700 truncate transition-colors"
+                        >
+                          {rec.taskName}
+                        </button>
                       </td>
                       <td className="py-3.5 px-3 align-middle whitespace-nowrap">
-                        <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium ${modeMeta.badgeClass}`}>
-                          <ModeIcon className={`w-3 h-3 shrink-0 ${modeMeta.iconClass}`} />
-                          <span>{modeMeta.label}</span>
-                        </div>
+                        <ModeBadge mode={rec.integrationMode} />
                       </td>
-                      <td className="py-3.5 px-3 align-middle whitespace-nowrap text-xs text-slate-600">
+                      <td className="py-3.5 px-3 align-middle whitespace-nowrap text-xs text-slate-700">
                         {rec.triggerType}
                       </td>
                       <td className="py-3.5 px-3 align-middle whitespace-nowrap font-mono text-xs tabular-nums text-slate-600">
@@ -275,7 +281,7 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
                       </td>
                       <td className="py-3.5 px-3 align-middle whitespace-nowrap">
                         <span className={`text-[13px] font-semibold ${statusColor(rec.status)}`}>
-                          {rec.status === 'partial' ? '部分成功' : statusLabel(rec.status)}
+                          {statusLabel(rec.status)}
                         </span>
                       </td>
                       <td className="py-3.5 px-3 align-middle text-right font-mono text-xs tabular-nums text-slate-900 font-medium whitespace-nowrap">
@@ -288,7 +294,7 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
                         {rec.updateCount.toLocaleString()}
                       </td>
                       <td className="py-3.5 px-3 align-middle text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        <span className={rec.dirtyCount > 0 ? 'text-amber-700 font-semibold' : 'text-slate-400'}>
+                        <span className={rec.dirtyCount > 0 ? 'text-amber-700 font-semibold' : 'text-slate-500'}>
                           {rec.dirtyCount}
                         </span>
                       </td>
@@ -336,132 +342,151 @@ export const ExecutionLogsView: React.FC<ExecutionLogsViewProps> = ({
       </div>
 
       {/* Execution Inspector Drawer */}
-      {selectedRecord && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
-          <div className="w-full max-w-2xl bg-white h-full border-l border-slate-200/90 flex flex-col shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">{selectedRecord.taskName} · 执行详情</h3>
-                <p className="mt-0.5 text-xs text-slate-500 font-mono">
-                  {selectedRecord.id} · {selectedRecord.startTime} · 水位线 {selectedRecord.checkpoint}
-                </p>
+      <SlideOverDrawer
+        open={Boolean(selectedRecord)}
+        onClose={() => {
+          setSelectedRecord(null);
+          setLogsCopied(false);
+        }}
+        maxWidthClass="max-w-2xl"
+        title={selectedRecord ? `${selectedRecord.taskName} · 执行详情` : ''}
+        subtitle={
+          selectedRecord && (
+            <span className="font-mono">
+              {selectedRecord.id} · {selectedRecord.startTime} · 水位线 {selectedRecord.checkpoint}
+            </span>
+          )
+        }
+        headerExtra={
+          selectedRecord && (
+            <button
+              type="button"
+              disabled={Boolean(runningTaskIds[selectedRecord.taskId])}
+              onClick={() => {
+                onRetryTask(selectedRecord.taskId);
+                setSelectedRecord(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>立即重跑</span>
+            </button>
+          )
+        }
+      >
+        {selectedRecord && (
+          <div className="p-6 space-y-6">
+            <div className="grid grid-cols-4 border border-slate-200 rounded-lg divide-x divide-slate-200 text-center">
+              <div className="py-3">
+                <div className="text-xs text-slate-500">源端读取</div>
+                <div className="mt-1 text-base font-semibold font-mono tabular-nums text-slate-900">
+                  {selectedRecord.readCount.toLocaleString()}
+                </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={Boolean(runningTaskIds[selectedRecord.taskId])}
-                  onClick={() => {
-                    onRetryTask(selectedRecord.taskId);
-                    setSelectedRecord(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors disabled:opacity-50"
-                >
-                  <RotateCw className="w-3.5 h-3.5" />
-                  <span>立即重跑</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRecord(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+              <div className="py-3">
+                <div className="text-xs text-slate-500">目标新增</div>
+                <div className="mt-1 text-base font-semibold font-mono tabular-nums text-emerald-700">
+                  {selectedRecord.insertCount.toLocaleString()}
+                </div>
+              </div>
+              <div className="py-3">
+                <div className="text-xs text-slate-500">目标更新</div>
+                <div className="mt-1 text-base font-semibold font-mono tabular-nums text-blue-700">
+                  {selectedRecord.updateCount.toLocaleString()}
+                </div>
+              </div>
+              <div className="py-3">
+                <div className="text-xs text-slate-500">脏数据拦截</div>
+                <div className="mt-1 text-base font-semibold font-mono tabular-nums text-amber-700">
+                  {selectedRecord.dirtyCount.toLocaleString()}
+                </div>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              {/* Breakdown bar */}
-              <div className="grid grid-cols-4 border border-slate-200 rounded-lg divide-x divide-slate-200 text-center">
-                <div className="py-3">
-                  <div className="text-[11px] text-slate-500">源端读取</div>
-                  <div className="mt-1 text-base font-semibold font-mono tabular-nums text-slate-900">
-                    {selectedRecord.readCount.toLocaleString()}
-                  </div>
-                </div>
-                <div className="py-3">
-                  <div className="text-[11px] text-slate-500">目标新增</div>
-                  <div className="mt-1 text-base font-semibold font-mono tabular-nums text-emerald-700">
-                    {selectedRecord.insertCount.toLocaleString()}
-                  </div>
-                </div>
-                <div className="py-3">
-                  <div className="text-[11px] text-slate-500">目标更新</div>
-                  <div className="mt-1 text-base font-semibold font-mono tabular-nums text-blue-700">
-                    {selectedRecord.updateCount.toLocaleString()}
-                  </div>
-                </div>
-                <div className="py-3">
-                  <div className="text-[11px] text-slate-500">脏数据拦截</div>
-                  <div className="mt-1 text-base font-semibold font-mono tabular-nums text-amber-700">
-                    {selectedRecord.dirtyCount.toLocaleString()}
-                  </div>
-                </div>
-              </div>
-
-              {/* Pipeline Steps */}
+            {selectedRecord.dirtySamples.length > 0 && (
               <div>
-                <h4 className="text-xs font-semibold text-slate-900 mb-3">流水线阶段耗时</h4>
-                <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
-                  {selectedRecord.steps.map((step, idx) => (
-                    <div key={idx} className="px-4 py-3 flex items-start justify-between gap-4 text-xs">
-                      <div>
-                        <div className="font-medium text-slate-900">
-                          {idx + 1}. {step.name}{' '}
-                          <span
-                            className={`ml-1.5 font-semibold ${
-                              step.status === 'success'
-                                ? 'text-emerald-700'
-                                : step.status === 'warning'
-                                  ? 'text-amber-700'
-                                  : 'text-red-600'
-                            }`}
-                          >
-                            {step.status === 'success' ? '通过' : step.status === 'warning' ? '告警' : '失败'}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-slate-500">{step.detail}</div>
+                <h4 className="text-xs font-semibold text-amber-800 mb-3">
+                  脏数据拦截明细 ({selectedRecord.dirtySamples.length} 条)
+                </h4>
+                <div className="border border-amber-200 rounded-lg divide-y divide-amber-100 bg-amber-50/30">
+                  {selectedRecord.dirtySamples.map((d, idx) => (
+                    <div key={idx} className="p-3.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-mono font-semibold text-slate-900">
+                          行 #{d.rowIndex} · 主键 {d.primaryKeyValue} · 字段 {d.fieldName}
+                        </span>
+                        <span className="text-amber-700 font-medium">{d.reason}</span>
                       </div>
-                      <span className="font-mono tabular-nums text-slate-500 shrink-0">{step.durationMs}ms</span>
+                      <pre className="text-xs font-mono text-slate-700 bg-white border border-amber-100 rounded p-2 overflow-x-auto">
+                        {d.rawPayload}
+                      </pre>
                     </div>
                   ))}
                 </div>
               </div>
+            )}
 
-              {/* Dirty data samples if any */}
-              {selectedRecord.dirtySamples.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold text-amber-800 mb-3">
-                    脏数据拦截明细 ({selectedRecord.dirtySamples.length} 条)
-                  </h4>
-                  <div className="border border-amber-200 rounded-lg divide-y divide-amber-100 bg-amber-50/30">
-                    {selectedRecord.dirtySamples.map((d, idx) => (
-                      <div key={idx} className="p-3.5 text-xs space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-semibold text-slate-900">
-                            行 #{d.rowIndex} · 主键 {d.primaryKeyValue} · 字段 {d.fieldName}
-                          </span>
-                          <span className="text-amber-700 font-medium">{d.reason}</span>
-                        </div>
-                        <pre className="text-[11px] font-mono text-slate-600 bg-white border border-amber-100 rounded p-2 overflow-x-auto">
-                          {d.rawPayload}
-                        </pre>
+            <div>
+              <h4 className="text-xs font-semibold text-slate-900 mb-3">流水线阶段耗时</h4>
+              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
+                {selectedRecord.steps.map((step, idx) => (
+                  <div
+                    key={idx}
+                    className={`px-4 py-3 flex items-start justify-between gap-4 text-xs ${
+                      step.status === 'failed' ? 'bg-red-50/50' : ''
+                    }`}
+                  >
+                    <div>
+                      <div className="font-medium text-slate-900">
+                        {idx + 1}. {step.name}{' '}
+                        <span
+                          className={`ml-1.5 font-semibold ${
+                            step.status === 'success'
+                              ? 'text-emerald-700'
+                              : step.status === 'warning'
+                                ? 'text-amber-700'
+                                : 'text-red-600'
+                          }`}
+                        >
+                          {step.status === 'success' ? '通过' : step.status === 'warning' ? '告警' : '失败'}
+                        </span>
                       </div>
-                    ))}
+                      <div className="mt-1 text-slate-600">{step.detail}</div>
+                    </div>
+                    <span className="font-mono tabular-nums text-slate-600 shrink-0">{step.durationMs}ms</span>
                   </div>
-                </div>
-              )}
-
-              {/* Raw execution logs */}
-              <div>
-                <h4 className="text-xs font-semibold text-slate-900 mb-3">运行时结构化日志</h4>
-                <pre className="p-4 text-xs font-mono leading-relaxed bg-slate-900 text-slate-200 rounded-lg overflow-x-auto">
-                  {selectedRecord.logs.join('\n')}
-                </pre>
+                ))}
               </div>
             </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="text-xs font-semibold text-slate-900">运行时结构化日志</h4>
+                <button
+                  type="button"
+                  onClick={() => handleCopyLogs(selectedRecord)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-md transition-colors"
+                >
+                  {logsCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>复制日志</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="p-4 text-xs font-mono leading-relaxed bg-slate-900 text-slate-200 rounded-lg overflow-x-auto">
+                {selectedRecord.logs.join('\n')}
+              </pre>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </SlideOverDrawer>
     </div>
   );
 };

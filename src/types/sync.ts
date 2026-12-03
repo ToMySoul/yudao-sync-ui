@@ -172,7 +172,7 @@ export interface SyncRule {
   retryCount: number;
   retryIntervalSec: number;
   dirtyThresholdCount: number;
-  alertChannels: string[];
+  alertChannels?: string[];
   enabled: boolean;
   description: string;
   updatedAt: string;

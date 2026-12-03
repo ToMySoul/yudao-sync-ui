@@ -62,8 +62,17 @@ export default function App() {
         setCreateMenuOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCreateMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [createMenuOpen]);
 
   const taskCountBySource = useMemo(() => {
@@ -131,7 +140,7 @@ export default function App() {
                     setActiveSection(tab.id);
                   }}
                   aria-current={active ? 'page' : undefined}
-                  className={`relative h-full px-3.5 inline-flex items-center gap-1.5 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none ${
+                  className={`relative h-full px-3.5 inline-flex items-center gap-1.5 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 rounded-md ${
                     active
                       ? 'text-blue-700 font-semibold'
                       : 'text-slate-600 hover:text-slate-900 font-medium'
@@ -141,7 +150,7 @@ export default function App() {
                   {typeof count === 'number' && (
                     <span
                       className={`text-[11px] font-mono tabular-nums ${
-                        active ? 'text-blue-600' : 'text-slate-400'
+                        active ? 'text-blue-600' : 'text-slate-500'
                       }`}
                     >
                       {count}
@@ -163,6 +172,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={handlePrimaryCta}
+                aria-haspopup={activeSection === 'sync_tasks' ? 'menu' : undefined}
+                aria-expanded={activeSection === 'sync_tasks' ? createMenuOpen : undefined}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-[0_1px_2px_rgba(37,99,235,0.25)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -178,38 +189,45 @@ export default function App() {
             )}
 
             {activeSection === 'sync_tasks' && createMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-60 bg-white border border-slate-200/90 rounded-xl shadow-lg py-1.5 z-40">
+              <div
+                role="menu"
+                aria-label="选择对接方式"
+                className="absolute right-0 top-full mt-2 w-60 bg-white border border-slate-200/90 rounded-xl shadow-lg py-1.5 z-40"
+              >
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => handleSelectCreateTaskMode('table_mapping')}
                   className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-2.5 transition-colors"
                 >
                   <TableProperties className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-900">数据表映射</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">库到库多表映射与结构对比</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">库到库多表映射与结构对比</div>
                   </div>
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => handleSelectCreateTaskMode('sql_query')}
                   className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-2.5 transition-colors"
                 >
                   <Code2 className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-900">数据库查询 SQL</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">自定义关联聚合 SQL 抽取</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">自定义关联聚合 SQL 抽取</div>
                   </div>
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => handleSelectCreateTaskMode('api_http')}
                   className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-2.5 transition-colors"
                 >
                   <Globe className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-900">API 接口集成</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">HTTPS / HTTP 分页拉取与解析</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">HTTPS / HTTP 分页拉取与解析</div>
                   </div>
                 </button>
               </div>
@@ -293,6 +311,7 @@ export default function App() {
             initialTaskFilter={execTaskFilter}
             onClearInitialFilter={() => setExecTaskFilter(null)}
             onRetryTask={(taskId) => store.runSyncTask(taskId, '失败重试')}
+            onNotify={store.notify}
           />
         )}
       </main>

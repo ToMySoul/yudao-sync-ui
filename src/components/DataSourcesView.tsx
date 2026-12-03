@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Search,
   Table2,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -22,6 +21,9 @@ import {
   DbEngine,
   HmacAlgorithm,
 } from '../types/sync';
+import { ConfirmDeleteButton } from './ui/ConfirmDeleteButton';
+import { SlideOverDrawer } from './ui/SlideOverDrawer';
+import { StatStrip } from './ui/StatStrip';
 
 interface DataSourcesViewProps {
   dataSources: DataSource[];
@@ -52,6 +54,12 @@ const AUTH_LABELS: Record<ApiAuthType, string> = {
   hmac: 'HMAC 签名',
 };
 
+const ENV_DOT_CLASS: Record<DataSource['environment'], string> = {
+  生产环境: 'bg-rose-500',
+  预发环境: 'bg-amber-500',
+  测试环境: 'bg-slate-400',
+};
+
 export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
   dataSources,
   taskCountBySource,
@@ -64,7 +72,6 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
   const [originFilter, setOriginFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formTesting, setFormTesting] = useState(false);
   const [formTestFeedback, setFormTestFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [inspectSourceId, setInspectSourceId] = useState<string | null>(null);
@@ -169,20 +176,20 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
     setDatabaseName(ds.databaseName ?? '');
     setSchemaName(ds.schemaName ?? '');
     setUsername(ds.username ?? '');
-    setPassword(ds.passwordMask ?? '••••••••');
+    setPassword('');
     setUseSsl(Boolean(ds.useSsl));
     setMaxPoolSize(ds.maxPoolSize ?? 16);
     setProtocol(ds.protocol ?? 'HTTPS');
     setBaseUrl(ds.baseUrl ?? '');
     setAuthType(ds.authType ?? 'bearer');
     setAuthHeaderKey(ds.authHeaderKey ?? 'Authorization');
-    setAuthCredential(ds.authCredentialMask ?? '');
+    setAuthCredential('');
     setOauthTokenUrl(ds.oauthTokenUrl ?? '');
     setOauthClientId(ds.oauthClientId ?? '');
-    setOauthClientSecret(ds.oauthClientSecretMask ?? '');
+    setOauthClientSecret('');
     setOauthScope(ds.oauthScope ?? '');
     setHmacAppKey(ds.hmacAppKey ?? '');
-    setHmacAppSecret(ds.hmacAppSecretMask ?? '');
+    setHmacAppSecret('');
     setHmacAlgorithm(ds.hmacAlgorithm ?? 'HMAC-SHA256');
     setVerifyTls(ds.verifyTls ?? true);
     setHeaders(ds.defaultHeaders?.length ? ds.defaultHeaders : [{ key: 'Accept', value: 'application/json' }]);
@@ -201,7 +208,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
     const ms = category === 'database' ? 16 + Math.floor(Math.random() * 24) : 32 + Math.floor(Math.random() * 48);
     setFormTestFeedback(
       ok
-        ? { ok: true, text: `连通正常 · 耗时 ${ms}ms` }
+        ? { ok: true, text: `连通正常 · ${ms}ms` }
         : {
             ok: false,
             text: category === 'database' ? '请检查主机、端口与数据库名' : '地址需以 http:// 或 https:// 开头',
@@ -250,7 +257,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
             databaseName: databaseName.trim(),
             schemaName: schemaName.trim() || databaseName.trim(),
             username: username.trim(),
-            passwordMask: '••••••••••••',
+            passwordMask: password ? '••••••••••••' : existing?.passwordMask ?? '••••••••••••',
             useSsl,
             charset: dbEngine === 'MySQL' ? 'utf8mb4' : 'UTF8',
             maxPoolSize,
@@ -290,7 +297,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
                     : hmacAlgorithm
                   : authCredential
                     ? `${authCredential.slice(0, 6)}••••••`
-                    : '未配置密钥',
+                    : existing?.authCredentialMask ?? '未配置密钥',
             ...(authType === 'oauth2'
               ? {
                   oauthTokenUrl: oauthTokenUrl.trim(),
@@ -364,43 +371,24 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
   const abnormalCount = dataSources.filter((d) => d.status !== 'online').length;
   const referencedCount = dataSources.filter((d) => (taskCountBySource[d.id] ?? 0) > 0).length;
 
+  const secretPlaceholder = editingId ? '留空则保持原密钥不变' : '输入访问密钥';
+
   return (
     <div className="space-y-4">
-      {/* Top 4 compact single-line Chinese stat indicators */}
-      <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] grid grid-cols-4 divide-x divide-slate-200/80">
-        <div className="px-5 py-3 flex items-center justify-between gap-2">
-          <span className="text-xs text-slate-500 whitespace-nowrap">总数据源</span>
-          <span className="text-lg font-semibold text-slate-900 font-mono tabular-nums">
-            {dataSources.length}
-          </span>
-        </div>
-        <div className="px-5 py-3 flex items-center justify-between gap-2">
-          <span className="text-xs text-slate-500 whitespace-nowrap">可用连接</span>
-          <span className="text-lg font-semibold text-emerald-700 font-mono tabular-nums">
-            {onlineCount}
-          </span>
-        </div>
-        <div className="px-5 py-3 flex items-center justify-between gap-2">
-          <span className="text-xs text-slate-500 whitespace-nowrap">停用/异常</span>
-          <span
-            className={`text-lg font-semibold font-mono tabular-nums ${
-              abnormalCount > 0 ? 'text-red-600' : 'text-slate-900'
-            }`}
-          >
-            {abnormalCount}
-          </span>
-        </div>
-        <div className="px-5 py-3 flex items-center justify-between gap-2">
-          <span className="text-xs text-slate-500 whitespace-nowrap">任务引用中</span>
-          <span className="text-lg font-semibold text-blue-700 font-mono tabular-nums">
-            {referencedCount}
-          </span>
-        </div>
-      </div>
+      <StatStrip
+        items={[
+          { label: '总数据源', value: dataSources.length },
+          { label: '可用连接', value: onlineCount, valueClassName: 'text-emerald-700' },
+          {
+            label: '停用/异常',
+            value: abnormalCount,
+            valueClassName: abnormalCount > 0 ? 'text-red-600' : 'text-slate-900',
+          },
+          { label: '任务引用中', value: referencedCount, valueClassName: 'text-blue-700' },
+        ]}
+      />
 
-      {/* Main data panel */}
       <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
-        {/* Toolbar */}
         <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-3 flex-wrap">
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100/90 rounded-lg">
             {(
@@ -422,7 +410,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
                 }`}
               >
                 <span>{tab.label}</span>
-                <span className={`font-mono tabular-nums text-[11px] ${filterTab === tab.id ? 'text-blue-600' : 'text-slate-400'}`}>
+                <span className={`font-mono tabular-nums text-[11px] ${filterTab === tab.id ? 'text-blue-600' : 'text-slate-500'}`}>
                   {tab.count}
                 </span>
               </button>
@@ -431,12 +419,12 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
 
           <div className="flex items-center gap-2.5">
             <div className="relative">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Building2 className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 value={originFilter}
                 onChange={(e) => setOriginFilter(e.target.value)}
                 aria-label="按数据来源筛选"
-                className="pl-7 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors max-w-[190px]"
+                className="pl-7 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-lg text-slate-700 transition-colors max-w-[190px]"
               >
                 <option value="all">全部数据来源</option>
                 {originOptions.map((origin) => (
@@ -448,19 +436,20 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
             </div>
 
             <div className="relative w-60">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
+                aria-label="搜索数据源"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="搜索名称、数据来源或地址..."
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50/70 focus:bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-500 transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
                   aria-label="清除搜索"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -470,7 +459,6 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
           </div>
         </div>
 
-        {/* Table */}
         {filtered.length === 0 ? (
           <div className="py-16 px-6 text-center">
             <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
@@ -478,11 +466,6 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
             </div>
             <p className="text-sm font-semibold text-slate-900">
               {dataSources.length === 0 ? '暂无数据源' : '未找到匹配的数据源'}
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              {dataSources.length === 0
-                ? '请先新增数据库或 HTTP/HTTPS 接口数据源，随后即可在数据同步中引用。'
-                : '当前筛选条件或关键词下没有记录，可重置筛选或新增数据源。'}
             </p>
             <div className="mt-4 inline-flex items-center gap-2">
               {dataSources.length > 0 &&
@@ -535,22 +518,32 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
                   return (
                     <tr key={ds.id} className="group hover:bg-slate-50/80 transition-colors">
                       <td className="py-3.5 pl-5 pr-3 align-middle max-w-[190px]">
-                        <div className="text-sm font-semibold text-slate-900 truncate" title={ds.name}>{ds.name}</div>
-                        <div className="mt-0.5 text-xs text-slate-400 font-mono truncate">{ds.code}</div>
+                        <button
+                          type="button"
+                          onClick={() => openEditForm(ds)}
+                          title={ds.name}
+                          className="block w-full text-left text-sm font-semibold text-slate-900 hover:text-blue-700 truncate transition-colors"
+                        >
+                          {ds.name}
+                        </button>
+                        <div className="mt-0.5 text-xs text-slate-500 font-mono truncate">{ds.code}</div>
                       </td>
                       <td className="py-3.5 px-3 align-middle max-w-[175px]">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span
-                            className="text-[13px] font-medium text-slate-800 truncate"
-                            title={ds.dataOrigin}
-                          >
+                          <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <span className="text-[13px] font-medium text-slate-800 truncate" title={ds.dataOrigin}>
                             {ds.dataOrigin || '-'}
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-3 align-middle whitespace-nowrap text-xs text-slate-600">
-                        {ds.environment}
+                      <td className="py-3.5 px-3 align-middle whitespace-nowrap text-xs text-slate-700">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className={`w-1.5 h-1.5 rounded-full ${ENV_DOT_CLASS[ds.environment]}`}
+                          />
+                          <span>{ds.environment}</span>
+                        </span>
                       </td>
                       <td className="py-3.5 px-3 align-middle whitespace-nowrap">
                         <div
@@ -635,36 +628,10 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
                             <Pencil className="w-3.5 h-3.5" />
                             <span>编辑</span>
                           </button>
-                          {confirmDeleteId === ds.id ? (
-                            <span className="inline-flex items-center gap-1 ml-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onDelete(ds.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md"
-                              >
-                                确认
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 rounded-md"
-                              >
-                                取消
-                              </button>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(ds.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                              title="删除数据源"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          <ConfirmDeleteButton
+                            title="删除数据源"
+                            onConfirm={() => onDelete(ds.id)}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -677,659 +644,718 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
       </div>
 
       {/* Schema / Endpoint Inspector Drawer */}
-      {inspectSource && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
-          <div className="w-full max-w-2xl bg-white h-full border-l border-slate-200/90 flex flex-col shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-semibold text-slate-900 truncate">
-                    {inspectSource.name}
-                  </h3>
-                  {inspectSource.dataOrigin && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 shrink-0">
-                      <Building2 className="w-3 h-3 text-slate-400" />
-                      <span>{inspectSource.dataOrigin}</span>
+      <SlideOverDrawer
+        open={Boolean(inspectSource)}
+        onClose={() => setInspectSourceId(null)}
+        maxWidthClass="max-w-2xl"
+        title={
+          inspectSource && (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="truncate">{inspectSource.name}</span>
+              {inspectSource.dataOrigin && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 shrink-0">
+                  <Building2 className="w-3 h-3 text-slate-400" />
+                  <span>{inspectSource.dataOrigin}</span>
+                </span>
+              )}
+            </div>
+          )
+        }
+        subtitle={
+          inspectSource && (
+            <span className="font-mono tabular-nums truncate block">
+              {inspectSource.category === 'database'
+                ? `${inspectSource.dbEngine} · ${inspectSource.host}:${inspectSource.port}/${inspectSource.databaseName}`
+                : `${inspectSource.protocol} · ${inspectSource.baseUrl}`}
+              {` · ${inspectSource.lastLatencyMs > 0 ? `${inspectSource.lastLatencyMs}ms` : '-'} · ${inspectSource.lastTestedAt}`}
+            </span>
+          )
+        }
+        headerExtra={
+          inspectSource && (
+            <button
+              type="button"
+              disabled={testingId === inspectSource.id}
+              onClick={() => handleTest(inspectSource.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
+            >
+              {testingId === inspectSource.id ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>重新探测</span>
+            </button>
+          )
+        }
+      >
+        {inspectSource && (
+          <div className="p-6 space-y-6">
+            {inspectSource.category === 'database' ? (
+              (inspectSource.tables ?? []).map((tbl) => (
+                <div key={tbl.tableName} className="border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="font-mono text-sm font-semibold text-slate-900">{tbl.tableName}</span>
+                      {tbl.comment && <span className="ml-2 text-xs text-slate-500">{tbl.comment}</span>}
+                    </div>
+                    <span className="text-xs text-slate-500 font-mono tabular-nums shrink-0">
+                      估算 {tbl.rowEstimate.toLocaleString()} 行 · {tbl.columns.length} 列
                     </span>
+                  </div>
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-500">
+                        <th className="py-2 pl-4 pr-3 font-medium">列名</th>
+                        <th className="py-2 px-3 font-medium">数据类型</th>
+                        <th className="py-2 px-3 font-medium">约束</th>
+                        <th className="py-2 pl-3 pr-4 font-medium">字段说明</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {tbl.columns.map((col) => (
+                        <tr key={col.name}>
+                          <td className="py-2 pl-4 pr-3 font-mono text-slate-900">{col.name}</td>
+                          <td className="py-2 px-3 font-mono text-slate-600">{col.type}</td>
+                          <td className="py-2 px-3 text-slate-500">
+                            {col.isPrimaryKey ? '主键 / NOT NULL' : col.nullable ? '可空' : 'NOT NULL'}
+                          </td>
+                          <td className="py-2 pl-3 pr-4 text-slate-600">{col.comment}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))
+            ) : (
+              <div className="space-y-5">
+                <div className="grid grid-cols-2 gap-4 text-xs border-b border-slate-200 pb-5">
+                  <div>
+                    <div className="text-slate-500">传输协议与证书校验</div>
+                    <div className="mt-1 font-medium text-slate-900">
+                      {inspectSource.protocol} · {inspectSource.verifyTls ? '开启 TLS 证书验证' : '未启用 TLS 验证'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">认证鉴权方式</div>
+                    <div className="mt-1 font-medium text-slate-900">
+                      {AUTH_LABELS[inspectSource.authType ?? 'none']}
+                      {inspectSource.authType === 'hmac' && inspectSource.hmacAlgorithm
+                        ? ` (${inspectSource.hmacAlgorithm})`
+                        : inspectSource.authType === 'oauth2' && inspectSource.oauthClientId
+                          ? ` (${inspectSource.oauthClientId})`
+                          : inspectSource.authHeaderKey
+                            ? ` (${inspectSource.authHeaderKey})`
+                            : ''}
+                    </div>
+                  </div>
+                  {inspectSource.authType === 'oauth2' && inspectSource.oauthTokenUrl && (
+                    <div className="col-span-2">
+                      <div className="text-slate-500">Token 获取地址</div>
+                      <div className="mt-1 font-mono text-slate-800 break-all">
+                        {inspectSource.oauthTokenUrl}
+                        {inspectSource.oauthScope ? ` · Scope: ${inspectSource.oauthScope}` : ''}
+                      </div>
+                    </div>
+                  )}
+                  {inspectSource.authType === 'hmac' && inspectSource.hmacAppKey && (
+                    <div className="col-span-2">
+                      <div className="text-slate-500">HMAC AppKey / 算法</div>
+                      <div className="mt-1 font-mono text-slate-800">
+                        {inspectSource.hmacAppKey} · {inspectSource.hmacAlgorithm ?? 'HMAC-SHA256'}
+                      </div>
+                    </div>
                   )}
                 </div>
-                <p className="mt-1 text-xs text-slate-500 font-mono truncate tabular-nums">
-                  {inspectSource.category === 'database'
-                    ? `${inspectSource.dbEngine} · ${inspectSource.host}:${inspectSource.port}/${inspectSource.databaseName}`
-                    : `${inspectSource.protocol} · ${inspectSource.baseUrl}`}
-                  {` · ${inspectSource.lastLatencyMs > 0 ? `${inspectSource.lastLatencyMs}ms` : '-'} · ${inspectSource.lastTestedAt}`}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={testingId === inspectSource.id}
-                  onClick={() => handleTest(inspectSource.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
-                >
-                  {testingId === inspectSource.id ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  )}
-                  <span>重新探测</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInspectSourceId(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              {inspectSource.category === 'database' ? (
-                (inspectSource.tables ?? []).map((tbl) => (
-                  <div key={tbl.tableName} className="border border-slate-200 rounded-lg overflow-hidden">
-                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                      <div>
-                        <span className="font-mono text-sm font-semibold text-slate-900">{tbl.tableName}</span>
-                        <span className="ml-2 text-xs text-slate-500">{tbl.comment}</span>
+                {(inspectSource.sampleEndpoints ?? []).map((ep) => (
+                  <div key={ep.path} className="border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
+                      <div className="flex items-center gap-2 font-mono text-xs">
+                        <span className="font-semibold text-blue-700">{ep.method}</span>
+                        <span className="text-slate-900">{ep.path}</span>
+                        <span className="text-slate-400">·</span>
+                        <span className="text-slate-500">数据根路径 {ep.dataPath}</span>
                       </div>
-                      <span className="text-xs text-slate-500 font-mono tabular-nums">
-                        估算 {tbl.rowEstimate.toLocaleString()} 行 · {tbl.columns.length} 列
-                      </span>
+                      <div className="mt-1 text-xs text-slate-500">{ep.summary}</div>
                     </div>
                     <table className="w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 text-slate-500">
-                          <th className="py-2 pl-4 pr-3 font-medium">列名</th>
-                          <th className="py-2 px-3 font-medium">数据类型</th>
-                          <th className="py-2 px-3 font-medium">约束</th>
-                          <th className="py-2 pl-3 pr-4 font-medium">字段说明</th>
+                          <th className="py-2 pl-4 pr-3 font-medium">JSONPath 路径</th>
+                          <th className="py-2 px-3 font-medium">推断类型</th>
+                          <th className="py-2 pl-3 pr-4 font-medium">采样示例值</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {tbl.columns.map((col) => (
-                          <tr key={col.name}>
-                            <td className="py-2 pl-4 pr-3 font-mono text-slate-900">{col.name}</td>
-                            <td className="py-2 px-3 font-mono text-slate-600">{col.type}</td>
-                            <td className="py-2 px-3 text-slate-500">
-                              {col.isPrimaryKey ? '主键 / NOT NULL' : col.nullable ? '可空' : 'NOT NULL'}
-                            </td>
-                            <td className="py-2 pl-3 pr-4 text-slate-600">{col.comment}</td>
+                        {ep.sampleFields.map((sf) => (
+                          <tr key={sf.path}>
+                            <td className="py-2 pl-4 pr-3 font-mono text-slate-900">{sf.path}</td>
+                            <td className="py-2 px-3 font-mono text-slate-600">{sf.type}</td>
+                            <td className="py-2 pl-3 pr-4 font-mono text-slate-600">{sf.sample}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                ))
-              ) : (
-                <div className="space-y-5">
-                  <div className="grid grid-cols-2 gap-4 text-xs border-b border-slate-200 pb-5">
-                    <div>
-                      <div className="text-slate-500">传输协议与证书校验</div>
-                      <div className="mt-1 font-medium text-slate-900">
-                        {inspectSource.protocol} · {inspectSource.verifyTls ? '开启 TLS 证书验证' : '未启用 TLS 验证'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-500">认证鉴权方式</div>
-                      <div className="mt-1 font-medium text-slate-900">
-                        {AUTH_LABELS[inspectSource.authType ?? 'none']}
-                        {inspectSource.authType === 'hmac' && inspectSource.hmacAlgorithm
-                          ? ` (${inspectSource.hmacAlgorithm})`
-                          : inspectSource.authType === 'oauth2' && inspectSource.oauthClientId
-                            ? ` (${inspectSource.oauthClientId})`
-                            : inspectSource.authHeaderKey
-                              ? ` (${inspectSource.authHeaderKey})`
-                              : ''}
-                      </div>
-                    </div>
-                    {inspectSource.authType === 'oauth2' && inspectSource.oauthTokenUrl && (
-                      <div className="col-span-2">
-                        <div className="text-slate-500">Token 获取地址</div>
-                        <div className="mt-1 font-mono text-slate-800 break-all">
-                          {inspectSource.oauthTokenUrl}
-                          {inspectSource.oauthScope ? ` · Scope: ${inspectSource.oauthScope}` : ''}
-                        </div>
-                      </div>
-                    )}
-                    {inspectSource.authType === 'hmac' && inspectSource.hmacAppKey && (
-                      <div className="col-span-2">
-                        <div className="text-slate-500">HMAC AppKey / 算法</div>
-                        <div className="mt-1 font-mono text-slate-800">
-                          {inspectSource.hmacAppKey} · {inspectSource.hmacAlgorithm ?? 'HMAC-SHA256'}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {(inspectSource.sampleEndpoints ?? []).map((ep) => (
-                    <div key={ep.path} className="border border-slate-200 rounded-lg overflow-hidden">
-                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
-                        <div className="flex items-center gap-2 font-mono text-xs">
-                          <span className="font-semibold text-blue-700">{ep.method}</span>
-                          <span className="text-slate-900">{ep.path}</span>
-                          <span className="text-slate-400">·</span>
-                          <span className="text-slate-500">数据根路径 {ep.dataPath}</span>
-                        </div>
-                        <div className="mt-1 text-xs text-slate-500">{ep.summary}</div>
-                      </div>
-                      <table className="w-full text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-100 text-slate-500">
-                            <th className="py-2 pl-4 pr-3 font-medium">JSONPath 路径</th>
-                            <th className="py-2 px-3 font-medium">推断类型</th>
-                            <th className="py-2 pl-3 pr-4 font-medium">采样示例值</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {ep.sampleFields.map((sf) => (
-                            <tr key={sf.path}>
-                              <td className="py-2 pl-4 pr-3 font-mono text-slate-900">{sf.path}</td>
-                              <td className="py-2 px-3 font-mono text-slate-600">{sf.type}</td>
-                              <td className="py-2 pl-3 pr-4 font-mono text-slate-600">{sf.sample}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </SlideOverDrawer>
 
       {/* Add / Edit Data Source Drawer */}
-      {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/25 backdrop-blur-[1px]">
-          <div className="w-full max-w-xl bg-white h-full border-l border-slate-200/90 flex flex-col shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-900">
-                {editingId ? '编辑数据源配置' : '注册新数据源'}
-              </h3>
+      <SlideOverDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={editingId ? '编辑数据源配置' : '注册新数据源'}
+        footer={
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={handleFormTestConnection}
+                disabled={formTesting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+              >
+                {formTesting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <PlugZap className="w-3.5 h-3.5 text-blue-600" />
+                )}
+                <span>测试连接</span>
+              </button>
+              {formTestFeedback && (
+                <span
+                  className={`text-xs font-medium truncate ${
+                    formTestFeedback.ok ? 'text-emerald-700' : 'text-red-600'
+                  }`}
+                >
+                  {formTestFeedback.text}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
+                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-200/60 rounded-lg transition-colors"
               >
-                <X className="w-5 h-5" />
+                取消
+              </button>
+              <button
+                type="submit"
+                form="datasource-config-form"
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{editingId ? '保存修改' : '确认注册'}</span>
               </button>
             </div>
+          </div>
+        }
+      >
+        <form id="datasource-config-form" onSubmit={handleSubmit} className="p-6 space-y-5">
+          <div>
+            <div className="block text-xs font-medium text-slate-700 mb-2">数据源类别</div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setCategory('database')}
+                className={`flex items-center gap-2.5 p-3 rounded-lg border text-left transition-colors ${
+                  category === 'database'
+                    ? 'border-blue-600 bg-blue-50/50 text-blue-900'
+                    : 'border-slate-200 hover:border-slate-300 text-slate-700'
+                }`}
+              >
+                <Database className="w-4 h-4 shrink-0 text-blue-600" />
+                <div className="text-sm font-semibold">关系型数据库</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategory('api')}
+                className={`flex items-center gap-2.5 p-3 rounded-lg border text-left transition-colors ${
+                  category === 'api'
+                    ? 'border-blue-600 bg-blue-50/50 text-blue-900'
+                    : 'border-slate-200 hover:border-slate-300 text-slate-700'
+                }`}
+              >
+                <Globe className="w-4 h-4 shrink-0 text-blue-600" />
+                <div className="text-sm font-semibold">HTTP / HTTPS 接口</div>
+              </button>
+            </div>
+          </div>
 
-            <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
-              {/* Category switcher */}
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-2">数据源类别</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setCategory('database')}
-                    className={`flex items-center gap-2.5 p-3 rounded-lg border text-left transition-colors ${
-                      category === 'database'
-                        ? 'border-blue-600 bg-blue-50/50 text-blue-900'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <Database className="w-4 h-4 shrink-0 text-blue-600" />
-                    <div className="text-sm font-semibold">关系型数据库</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCategory('api')}
-                    className={`flex items-center gap-2.5 p-3 rounded-lg border text-left transition-colors ${
-                      category === 'api'
-                        ? 'border-blue-600 bg-blue-50/50 text-blue-900'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <Globe className="w-4 h-4 shrink-0 text-blue-600" />
-                    <div className="text-sm font-semibold">HTTP / HTTPS 接口</div>
-                  </button>
-                </div>
-              </div>
+          <div>
+            <label htmlFor="ds-origin" className="block text-xs font-medium text-slate-700 mb-1.5">
+              数据来源 *
+            </label>
+            <input
+              id="ds-origin"
+              required
+              value={dataOrigin}
+              onChange={(e) => setDataOrigin(e.target.value)}
+              placeholder="所属组织或合作企业名称"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+            />
+          </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">数据来源 *</label>
-                <input
-                  required
-                  value={dataOrigin}
-                  onChange={(e) => setDataOrigin(e.target.value)}
-                  placeholder="请输入所属组织或合作企业名称，如：华信财务共享服务有限公司"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                />
-              </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="ds-name" className="block text-xs font-medium text-slate-700 mb-1.5">
+                数据源名称 *
+              </label>
+              <input
+                id="ds-name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="如：供应链核心库"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="ds-code" className="block text-xs font-medium text-slate-700 mb-1.5">
+                唯一编码
+              </label>
+              <input
+                id="ds-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="留空自动生成"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+              />
+            </div>
+          </div>
 
-              <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="ds-env" className="block text-xs font-medium text-slate-700 mb-1.5">
+                部署环境
+              </label>
+              <select
+                id="ds-env"
+                value={environment}
+                onChange={(e) => setEnvironment(e.target.value as DataSource['environment'])}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="生产环境">生产环境</option>
+                <option value="预发环境">预发环境</option>
+                <option value="测试环境">测试环境</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ds-timeout" className="block text-xs font-medium text-slate-700 mb-1.5">
+                连接超时 (ms)
+              </label>
+              <input
+                id="ds-timeout"
+                type="number"
+                min={1000}
+                max={120000}
+                value={timeoutMs}
+                onChange={(e) => setTimeoutMs(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {category === 'database' ? (
+            <div className="space-y-4 pt-3 border-t border-slate-200">
+              <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">数据源名称 *</label>
-                  <input
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="例如：供应链核心库 / 外部物流接口"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">唯一编码</label>
-                  <input
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="如 DS_SCM_MYSQL"
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">部署环境</label>
+                  <label htmlFor="ds-db-engine" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    数据库引擎
+                  </label>
                   <select
-                    value={environment}
-                    onChange={(e) => setEnvironment(e.target.value as DataSource['environment'])}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    id="ds-db-engine"
+                    value={dbEngine}
+                    onChange={(e) => {
+                      const eng = e.target.value as DbEngine;
+                      setDbEngine(eng);
+                      setPort(DEFAULT_PORTS[eng]);
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                   >
-                    <option value="生产环境">生产环境</option>
-                    <option value="预发环境">预发环境</option>
-                    <option value="测试环境">测试环境</option>
+                    {DB_ENGINES.map((eng) => (
+                      <option key={eng} value={eng}>
+                        {eng}
+                      </option>
+                    ))}
                   </select>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">连接超时 (ms)</label>
+                <div className="col-span-2">
+                  <label htmlFor="ds-host" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    主机地址 / IP *
+                  </label>
                   <input
-                    type="number"
-                    min={1000}
-                    max={120000}
-                    value={timeoutMs}
-                    onChange={(e) => setTimeoutMs(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    id="ds-host"
+                    required
+                    value={host}
+                    onChange={(e) => setHost(e.target.value)}
+                    placeholder="10.24.18.62"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
                   />
                 </div>
               </div>
 
-              {category === 'database' ? (
-                <div className="space-y-4 pt-3 border-t border-slate-200">
-                  <div className="grid grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">数据库引擎</label>
-                      <select
-                        value={dbEngine}
-                        onChange={(e) => {
-                          const eng = e.target.value as DbEngine;
-                          setDbEngine(eng);
-                          setPort(DEFAULT_PORTS[eng]);
-                        }}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="ds-port" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    端口 *
+                  </label>
+                  <input
+                    id="ds-port"
+                    type="number"
+                    required
+                    value={port}
+                    onChange={(e) => setPort(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ds-dbname" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    数据库名 / SID *
+                  </label>
+                  <input
+                    id="ds-dbname"
+                    required
+                    value={databaseName}
+                    onChange={(e) => setDatabaseName(e.target.value)}
+                    placeholder="erp_trade_core"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ds-schema" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Schema
+                  </label>
+                  <input
+                    id="ds-schema"
+                    value={schemaName}
+                    onChange={(e) => setSchemaName(e.target.value)}
+                    placeholder="public"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="ds-username" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    只读同步账号 *
+                  </label>
+                  <input
+                    id="ds-username"
+                    required
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ds-password" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    访问密码
+                  </label>
+                  <input
+                    id="ds-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={secretPlaceholder}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useSsl}
+                    onChange={(e) => setUseSsl(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                  <span>启用 SSL / TLS 传输加密</span>
+                </label>
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <label htmlFor="ds-pool">最大连接池</label>
+                  <input
+                    id="ds-pool"
+                    type="number"
+                    min={2}
+                    max={100}
+                    value={maxPoolSize}
+                    onChange={(e) => setMaxPoolSize(Number(e.target.value))}
+                    className="w-16 px-2 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded-md"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4 pt-3 border-t border-slate-200">
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <div className="block text-xs font-medium text-slate-700 mb-1.5">网络协议 *</div>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(['HTTPS', 'HTTP'] as ApiProtocol[]).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => handleProtocolChange(p)}
+                        className={`py-1.5 text-xs font-mono font-medium rounded-md transition-colors ${
+                          protocol === p ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
+                        }`}
                       >
-                        {DB_ENGINES.map((eng) => (
-                          <option key={eng} value={eng}>
-                            {eng}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="col-span-2">
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">主机地址 / IP *</label>
-                      <input
-                        required
-                        value={host}
-                        onChange={(e) => setHost(e.target.value)}
-                        placeholder="10.24.18.62"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">端口 *</label>
-                      <input
-                        type="number"
-                        required
-                        value={port}
-                        onChange={(e) => setPort(Number(e.target.value))}
-                        className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">数据库名 / SID *</label>
-                      <input
-                        required
-                        value={databaseName}
-                        onChange={(e) => setDatabaseName(e.target.value)}
-                        placeholder="erp_trade_core"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">Schema</label>
-                      <input
-                        value={schemaName}
-                        onChange={(e) => setSchemaName(e.target.value)}
-                        placeholder="public"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">只读同步账号 *</label>
-                      <input
-                        required
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">访问密码（AES加密存储）</label>
-                      <input
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="输入数据库访问密钥"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={useSsl}
-                        onChange={(e) => setUseSsl(e.target.checked)}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                      />
-                      <span>启用 SSL / TLS 传输通道加密</span>
-                    </label>
-                    <div className="flex items-center gap-2 text-xs text-slate-600">
-                      <span>最大连接池</span>
-                      <input
-                        type="number"
-                        min={2}
-                        max={100}
-                        value={maxPoolSize}
-                        onChange={(e) => setMaxPoolSize(Number(e.target.value))}
-                        className="w-16 px-2 py-1 text-xs font-mono border border-slate-200 rounded-md"
-                      />
-                    </div>
+                        {p}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ) : (
-                <div className="space-y-4 pt-3 border-t border-slate-200">
-                  <div className="grid grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">网络协议 *</label>
-                      <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                        {(['HTTPS', 'HTTP'] as ApiProtocol[]).map((p) => (
-                          <button
-                            key={p}
-                            type="button"
-                            onClick={() => handleProtocolChange(p)}
-                            className={`py-1.5 text-xs font-mono font-medium rounded-md transition-colors ${
-                              protocol === p ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
-                            }`}
-                          >
-                            {p}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="col-span-2">
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">接口基础地址 (Base URL) *</label>
-                      <input
-                        required
-                        value={baseUrl}
-                        onChange={(e) => setBaseUrl(e.target.value)}
-                        placeholder={protocol === 'HTTPS' ? 'https://open-api.example.com/v2' : 'http://192.168.10.20:8080/api'}
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                  </div>
+                <div className="col-span-2">
+                  <label htmlFor="ds-base-url" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Base URL *
+                  </label>
+                  <input
+                    id="ds-base-url"
+                    required
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder={protocol === 'HTTPS' ? 'https://open-api.example.com/v2' : 'http://192.168.10.20:8080/api'}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
 
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className={authType === 'none' || authType === 'oauth2' || authType === 'hmac' ? 'col-span-2' : ''}>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">鉴权方式</label>
-                      <select
-                        value={authType}
-                        onChange={(e) => setAuthType(e.target.value as ApiAuthType)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      >
-                        {Object.entries(AUTH_LABELS).map(([k, label]) => (
-                          <option key={k} value={k}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {(authType === 'bearer' || authType === 'api_key' || authType === 'basic') && (
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">鉴权 Header 键名</label>
-                        <input
-                          value={authHeaderKey}
-                          onChange={(e) => setAuthHeaderKey(e.target.value)}
-                          placeholder="Authorization 或 X-API-Key"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {(authType === 'bearer' || authType === 'api_key' || authType === 'basic') && (
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">令牌 / 密钥凭证</label>
-                      <input
-                        type="password"
-                        value={authCredential}
-                        onChange={(e) => setAuthCredential(e.target.value)}
-                        placeholder="输入 Token、API Key 或密码"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                  )}
-
-                  {authType === 'oauth2' && (
-                    <div className="space-y-3 p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-lg">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">Token 获取地址 *</label>
-                        <input
-                          required
-                          value={oauthTokenUrl}
-                          onChange={(e) => setOauthTokenUrl(e.target.value)}
-                          placeholder="https://open-api.example.com/oauth2/token"
-                          className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">Client ID *</label>
-                          <input
-                            required
-                            value={oauthClientId}
-                            onChange={(e) => setOauthClientId(e.target.value)}
-                            placeholder="client_id"
-                            className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">Client Secret *</label>
-                          <input
-                            required
-                            type="password"
-                            value={oauthClientSecret}
-                            onChange={(e) => setOauthClientSecret(e.target.value)}
-                            placeholder="client_secret"
-                            className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">Scope</label>
-                        <input
-                          value={oauthScope}
-                          onChange={(e) => setOauthScope(e.target.value)}
-                          placeholder="可选，如 read:all"
-                          className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {authType === 'hmac' && (
-                    <div className="space-y-3 p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-lg">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">AppKey *</label>
-                          <input
-                            required
-                            value={hmacAppKey}
-                            onChange={(e) => setHmacAppKey(e.target.value)}
-                            placeholder="app_key"
-                            className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">AppSecret *</label>
-                          <input
-                            required
-                            type="password"
-                            value={hmacAppSecret}
-                            onChange={(e) => setHmacAppSecret(e.target.value)}
-                            placeholder="app_secret"
-                            className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">签名算法</label>
-                        <select
-                          value={hmacAlgorithm}
-                          onChange={(e) => setHmacAlgorithm(e.target.value as HmacAlgorithm)}
-                          className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                        >
-                          <option value="HMAC-SHA256">HMAC-SHA256</option>
-                          <option value="HMAC-MD5">HMAC-MD5</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  {protocol === 'HTTPS' && (
-                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={verifyTls}
-                        onChange={(e) => setVerifyTls(e.target.checked)}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                      />
-                      <span>开启 HTTPS 服务端 TLS 证书合法性校验</span>
-                    </label>
-                  )}
-
+              <div className="grid grid-cols-2 gap-4">
+                <div className={authType === 'none' || authType === 'oauth2' || authType === 'hmac' ? 'col-span-2' : ''}>
+                  <label htmlFor="ds-auth-type" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    鉴权方式
+                  </label>
+                  <select
+                    id="ds-auth-type"
+                    value={authType}
+                    onChange={(e) => setAuthType(e.target.value as ApiAuthType)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {Object.entries(AUTH_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {(authType === 'bearer' || authType === 'api_key' || authType === 'basic') && (
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-medium text-slate-700">公共请求头 (Default Headers)</label>
-                      <button
-                        type="button"
-                        onClick={() => setHeaders([...headers, { key: '', value: '' }])}
-                        className="text-xs text-blue-600 hover:text-blue-700 font-medium"
-                      >
-                        + 添加请求头
-                      </button>
+                    <label htmlFor="ds-auth-header" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      鉴权 Header 键名
+                    </label>
+                    <input
+                      id="ds-auth-header"
+                      value={authHeaderKey}
+                      onChange={(e) => setAuthHeaderKey(e.target.value)}
+                      placeholder="Authorization"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {(authType === 'bearer' || authType === 'api_key' || authType === 'basic') && (
+                <div>
+                  <label htmlFor="ds-auth-cred" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    令牌 / 密钥凭证
+                  </label>
+                  <input
+                    id="ds-auth-cred"
+                    type="password"
+                    value={authCredential}
+                    onChange={(e) => setAuthCredential(e.target.value)}
+                    placeholder={secretPlaceholder}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  />
+                </div>
+              )}
+
+              {authType === 'oauth2' && (
+                <div className="space-y-3 p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-lg">
+                  <div>
+                    <label htmlFor="ds-oauth-url" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Token 获取地址 *
+                    </label>
+                    <input
+                      id="ds-oauth-url"
+                      required
+                      value={oauthTokenUrl}
+                      onChange={(e) => setOauthTokenUrl(e.target.value)}
+                      placeholder="https://open-api.example.com/oauth2/token"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="ds-oauth-id" className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Client ID *
+                      </label>
+                      <input
+                        id="ds-oauth-id"
+                        required
+                        value={oauthClientId}
+                        onChange={(e) => setOauthClientId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                      />
                     </div>
-                    <div className="space-y-2">
-                      {headers.map((h, idx) => (
-                        <div key={idx} className="flex items-center gap-2">
-                          <input
-                            value={h.key}
-                            onChange={(e) =>
-                              setHeaders(headers.map((item, i) => (i === idx ? { ...item, key: e.target.value } : item)))
-                            }
-                            placeholder="Header Key"
-                            className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
-                          />
-                          <input
-                            value={h.value}
-                            onChange={(e) =>
-                              setHeaders(headers.map((item, i) => (i === idx ? { ...item, value: e.target.value } : item)))
-                            }
-                            placeholder="Header Value"
-                            className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setHeaders(headers.filter((_, i) => i !== idx))}
-                            className="p-1.5 text-slate-400 hover:text-red-600"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                    <div>
+                      <label htmlFor="ds-oauth-secret" className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Client Secret {editingId ? '' : '*'}
+                      </label>
+                      <input
+                        id="ds-oauth-secret"
+                        required={!editingId}
+                        type="password"
+                        value={oauthClientSecret}
+                        onChange={(e) => setOauthClientSecret(e.target.value)}
+                        placeholder={secretPlaceholder}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                      />
                     </div>
+                  </div>
+                  <div>
+                    <label htmlFor="ds-oauth-scope" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Scope
+                    </label>
+                    <input
+                      id="ds-oauth-scope"
+                      value={oauthScope}
+                      onChange={(e) => setOauthScope(e.target.value)}
+                      placeholder="可选，如 read:all"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                    />
                   </div>
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">用途说明</label>
-                <textarea
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="简要描述数据源所属业务域及同步用途"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                />
-              </div>
-
-              <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleFormTestConnection}
-                    disabled={formTesting}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-                  >
-                    {formTesting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <PlugZap className="w-3.5 h-3.5 text-blue-600" />
-                    )}
-                    <span>测试连接</span>
-                  </button>
-                  {formTestFeedback && (
-                    <span
-                      className={`text-xs font-medium ${
-                        formTestFeedback.ok ? 'text-emerald-700' : 'text-red-600'
-                      }`}
+              {authType === 'hmac' && (
+                <div className="space-y-3 p-3.5 bg-slate-50/80 border border-slate-200/80 rounded-lg">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="ds-hmac-key" className="block text-xs font-medium text-slate-700 mb-1.5">
+                        AppKey *
+                      </label>
+                      <input
+                        id="ds-hmac-key"
+                        required
+                        value={hmacAppKey}
+                        onChange={(e) => setHmacAppKey(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="ds-hmac-secret" className="block text-xs font-medium text-slate-700 mb-1.5">
+                        AppSecret {editingId ? '' : '*'}
+                      </label>
+                      <input
+                        id="ds-hmac-secret"
+                        required={!editingId}
+                        type="password"
+                        value={hmacAppSecret}
+                        onChange={(e) => setHmacAppSecret(e.target.value)}
+                        placeholder={secretPlaceholder}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="ds-hmac-algo" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      签名算法
+                    </label>
+                    <select
+                      id="ds-hmac-algo"
+                      value={hmacAlgorithm}
+                      onChange={(e) => setHmacAlgorithm(e.target.value as HmacAlgorithm)}
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
                     >
-                      {formTestFeedback.text}
-                    </span>
-                  )}
+                      <option value="HMAC-SHA256">HMAC-SHA256</option>
+                      <option value="HMAC-MD5">HMAC-MD5</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2.5">
+              )}
+
+              {protocol === 'HTTPS' && (
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifyTls}
+                    onChange={(e) => setVerifyTls(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                  <span>开启 HTTPS 服务端 TLS 证书合法性校验</span>
+                </label>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-medium text-slate-700">公共请求头 (Default Headers)</span>
                   <button
                     type="button"
-                    onClick={() => setDrawerOpen(false)}
-                    className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+                    onClick={() => setHeaders([...headers, { key: '', value: '' }])}
+                    className="text-xs text-blue-600 hover:text-blue-700 font-medium"
                   >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{editingId ? '保存修改' : '确认注册'}</span>
+                    + 添加请求头
                   </button>
                 </div>
+                <div className="space-y-2">
+                  {headers.map((h, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        aria-label={`请求头键名 ${idx + 1}`}
+                        value={h.key}
+                        onChange={(e) =>
+                          setHeaders(headers.map((item, i) => (i === idx ? { ...item, key: e.target.value } : item)))
+                        }
+                        placeholder="Header Key"
+                        className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+                      />
+                      <input
+                        aria-label={`请求头值 ${idx + 1}`}
+                        value={h.value}
+                        onChange={(e) =>
+                          setHeaders(headers.map((item, i) => (i === idx ? { ...item, value: e.target.value } : item)))
+                        }
+                        placeholder="Header Value"
+                        className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+                      />
+                      <button
+                        type="button"
+                        aria-label="移除请求头"
+                        onClick={() => setHeaders(headers.filter((_, i) => i !== idx))}
+                        className="p-1.5 text-slate-500 hover:text-red-600 rounded"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </form>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="ds-desc" className="block text-xs font-medium text-slate-700 mb-1.5">
+              用途说明
+            </label>
+            <textarea
+              id="ds-desc"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+            />
           </div>
-        </div>
-      )}
+        </form>
+      </SlideOverDrawer>
     </div>
   );
 };

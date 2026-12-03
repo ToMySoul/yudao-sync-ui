@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  ChevronDown,
+  ChevronRight,
   Plus,
   Save,
   Trash2,
@@ -23,15 +26,15 @@ interface FieldMappingViewProps {
   onSaveMappings: (taskId: string, mappings: FieldMappingItem[]) => void;
 }
 
-const TRANSFORM_OPTIONS: Array<{ value: TransformType; label: string; defaultRule: string }> = [
-  { value: 'direct', label: '原样透传', defaultRule: '原样透传' },
-  { value: 'trim', label: '去除首尾空格', defaultRule: '去除首尾空格' },
-  { value: 'date_format', label: '日期格式标准化', defaultRule: 'YYYY-MM-DD HH:mm:ss' },
-  { value: 'dict_map', label: '字典枚举映射', defaultRule: '1->正常, 0->冻结' },
-  { value: 'unit_scale', label: '金额单位换算', defaultRule: '数值 ÷ 100（分转元）' },
-  { value: 'mask_sensitive', label: '敏感字段脱敏', defaultRule: '手机号中间4位脱敏' },
-  { value: 'default_fallback', label: '空值默认值兜底', defaultRule: '空值填充默认值' },
-  { value: 'expression', label: '自定义表达式', defaultRule: 'upper(trim(val))' },
+const TRANSFORM_OPTIONS: Array<{ value: TransformType; label: string; defaultRule: string; needsParam: boolean }> = [
+  { value: 'direct', label: '原样透传', defaultRule: '原样透传', needsParam: false },
+  { value: 'trim', label: '去除首尾空格', defaultRule: '去除首尾空格', needsParam: false },
+  { value: 'date_format', label: '日期格式标准化', defaultRule: 'YYYY-MM-DD HH:mm:ss', needsParam: true },
+  { value: 'dict_map', label: '字典枚举映射', defaultRule: '1->正常, 0->冻结', needsParam: true },
+  { value: 'unit_scale', label: '金额单位换算', defaultRule: '数值 ÷ 100（分转元）', needsParam: true },
+  { value: 'mask_sensitive', label: '敏感字段脱敏', defaultRule: '手机号中间4位脱敏', needsParam: true },
+  { value: 'default_fallback', label: '空值默认值兜底', defaultRule: '空值填充默认值', needsParam: false },
+  { value: 'expression', label: '自定义表达式', defaultRule: 'upper(trim(val))', needsParam: true },
 ];
 
 function applyPreviewTransform(rawVal: string, item: FieldMappingItem): string {
@@ -77,12 +80,23 @@ export const FieldMappingView: React.FC<FieldMappingViewProps> = ({
   );
   const [draftMappings, setDraftMappings] = useState<FieldMappingItem[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [previewExpanded, setPreviewExpanded] = useState(true);
+  const [pendingSwitchTaskId, setPendingSwitchTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialTaskId && tasks.some((t) => t.id === initialTaskId)) {
       setSelectedTaskId(initialTaskId);
     }
   }, [initialTaskId, tasks]);
+
+  useEffect(() => {
+    if (!pendingSwitchTaskId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingSwitchTaskId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingSwitchTaskId]);
 
   const activeTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null,
@@ -117,6 +131,15 @@ export const FieldMappingView: React.FC<FieldMappingViewProps> = ({
     }
     return (activeTask.apiConfig?.extractedFields ?? []).map((f) => ({ name: f.path, type: f.type }));
   }, [activeTask, activeSource]);
+
+  const handleTaskSwitch = (nextTaskId: string) => {
+    if (nextTaskId === selectedTaskId) return;
+    if (dirty) {
+      setPendingSwitchTaskId(nextTaskId);
+      return;
+    }
+    setSelectedTaskId(nextTaskId);
+  };
 
   const handleUpdateRow = (id: string, patch: Partial<FieldMappingItem>) => {
     setDraftMappings((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -181,7 +204,6 @@ export const FieldMappingView: React.FC<FieldMappingViewProps> = ({
     setDirty(true);
   };
 
-  // Real-time sandbox sample record
   const previewPair = useMemo(() => {
     const raw: Record<string, string> = {};
     const transformed: Record<string, string> = {};
@@ -234,11 +256,14 @@ export const FieldMappingView: React.FC<FieldMappingViewProps> = ({
       <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-5 py-3.5 flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-4 flex-wrap">
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">当前配置同步任务</label>
+            <label htmlFor="field-mapping-task-select" className="block text-xs font-medium text-slate-600 mb-1">
+              当前配置同步任务 {dirty && <span className="text-amber-700 font-semibold">· 未保存</span>}
+            </label>
             <select
+              id="field-mapping-task-select"
               value={activeTask.id}
-              onChange={(e) => setSelectedTaskId(e.target.value)}
-              className="min-w-[300px] px-3 py-1.5 text-sm font-semibold text-slate-900 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              onChange={(e) => handleTaskSwitch(e.target.value)}
+              className="min-w-[300px] px-3 py-1.5 text-sm font-semibold text-slate-900 border border-slate-200 rounded-lg bg-white"
             >
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -421,156 +446,255 @@ export const FieldMappingView: React.FC<FieldMappingViewProps> = ({
                   </td>
                 </tr>
               ) : (
-                draftMappings.map((row) => (
-                <tr key={row.id} className="hover:bg-slate-50/60">
-                  <td className="py-2.5 pl-5 pr-3">
-                    {availableSourceFields.length > 0 && activeTask.integrationMode !== 'api_http' ? (
-                      <select
-                        value={row.sourceField}
-                        onChange={(e) => {
-                          const found = availableSourceFields.find((f) => f.name === e.target.value);
-                          handleUpdateRow(row.id, {
-                            sourceField: e.target.value,
-                            sourceType: found?.type ?? row.sourceType,
-                          });
-                        }}
-                        className="w-full min-w-[155px] px-2.5 py-1.5 font-mono text-xs border border-slate-200 rounded-md bg-white text-slate-900"
-                      >
-                        {!availableSourceFields.some((f) => f.name === row.sourceField) && (
-                          <option value={row.sourceField}>{row.sourceField}</option>
+                draftMappings.map((row) => {
+                  const optMeta = TRANSFORM_OPTIONS.find((o) => o.value === row.transformType);
+                  const paramEnabled = optMeta?.needsParam ?? true;
+                  return (
+                    <tr key={row.id} className="hover:bg-slate-50/60">
+                      <td className="py-2.5 pl-5 pr-3">
+                        {availableSourceFields.length > 0 && activeTask.integrationMode !== 'api_http' ? (
+                          <select
+                            aria-label="源端字段"
+                            value={row.sourceField}
+                            onChange={(e) => {
+                              const found = availableSourceFields.find((f) => f.name === e.target.value);
+                              handleUpdateRow(row.id, {
+                                sourceField: e.target.value,
+                                sourceType: found?.type ?? row.sourceType,
+                              });
+                            }}
+                            className="w-full min-w-[155px] px-2.5 py-1.5 font-mono text-xs border border-slate-200 rounded-md bg-white text-slate-900"
+                          >
+                            {!availableSourceFields.some((f) => f.name === row.sourceField) && (
+                              <option value={row.sourceField}>{row.sourceField}</option>
+                            )}
+                            {availableSourceFields.map((sf) => (
+                              <option key={sf.name} value={sf.name}>
+                                {sf.name} ({sf.type})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            aria-label="源端 JSONPath 字段"
+                            value={row.sourceField}
+                            onChange={(e) => handleUpdateRow(row.id, { sourceField: e.target.value })}
+                            placeholder="$.data.field"
+                            className="w-full min-w-[165px] px-2.5 py-1.5 font-mono text-xs border border-slate-200 rounded-md text-slate-900"
+                          />
                         )}
-                        {availableSourceFields.map((sf) => (
-                          <option key={sf.name} value={sf.name}>
-                            {sf.name} ({sf.type})
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        value={row.sourceField}
-                        onChange={(e) => handleUpdateRow(row.id, { sourceField: e.target.value })}
-                        placeholder="$.data.field"
-                        className="w-full min-w-[165px] px-2.5 py-1.5 font-mono text-xs border border-slate-200 rounded-md text-slate-900"
-                      />
-                    )}
-                  </td>
-                  <td className="py-2.5 px-2 text-center text-slate-400">
-                    <ArrowRight className="w-3.5 h-3.5 mx-auto" />
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <select
-                      value={row.targetField}
-                      onChange={(e) => {
-                        const tf = activeModule?.fields.find((f) => f.name === e.target.value);
-                        handleUpdateRow(row.id, {
-                          targetField: e.target.value,
-                          targetType: tf?.type ?? row.targetType,
-                          isPrimaryKey: Boolean(tf?.isPrimaryKey),
-                          nullable: tf ? !tf.required : row.nullable,
-                        });
-                      }}
-                      className="w-full min-w-[165px] px-2.5 py-1.5 font-mono text-xs border border-slate-200 rounded-md bg-white text-blue-800 font-medium"
-                    >
-                      {activeModule && !activeModule.fields.some((f) => f.name === row.targetField) && (
-                        <option value={row.targetField}>{row.targetField}</option>
-                      )}
-                      {(activeModule?.fields ?? []).map((tf) => (
-                        <option key={tf.id} value={tf.name}>
-                          {tf.name} · {tf.label} ({tf.type})
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <select
-                      value={row.transformType}
-                      onChange={(e) => {
-                        const nextType = e.target.value as TransformType;
-                        const opt = TRANSFORM_OPTIONS.find((o) => o.value === nextType);
-                        handleUpdateRow(row.id, {
-                          transformType: nextType,
-                          transformRuleText: opt?.defaultRule ?? '原样透传',
-                        });
-                      }}
-                      className="w-full min-w-[130px] px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-800"
-                    >
-                      {TRANSFORM_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <input
-                      value={row.transformRuleText}
-                      onChange={(e) => handleUpdateRow(row.id, { transformRuleText: e.target.value })}
-                      className="w-full min-w-[160px] px-2.5 py-1.5 text-xs border border-slate-200 rounded-md text-slate-700"
-                    />
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <input
-                      value={row.defaultValue}
-                      onChange={(e) => handleUpdateRow(row.id, { defaultValue: e.target.value })}
-                      placeholder="-"
-                      className="w-24 px-2 py-1.5 font-mono text-xs border border-slate-200 rounded-md text-slate-700"
-                    />
-                  </td>
-                  <td className="py-2.5 px-3 text-center">
-                    <input
-                      type="checkbox"
-                      checked={row.isPrimaryKey}
-                      onChange={(e) => handleUpdateRow(row.id, { isPrimaryKey: e.target.checked })}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                    />
-                  </td>
-                  <td className="py-2.5 px-3 text-center">
-                    <input
-                      type="checkbox"
-                      checked={row.nullable}
-                      onChange={(e) => handleUpdateRow(row.id, { nullable: e.target.checked })}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                    />
-                  </td>
-                  <td className="py-2.5 pl-3 pr-5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveRow(row.id)}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                      title="删除此映射"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
-                  </tr>
-                )))}
+                      </td>
+                      <td className="py-2.5 px-2 text-center text-slate-400">
+                        <ArrowRight className="w-3.5 h-3.5 mx-auto" />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <select
+                          aria-label="目标模块字段"
+                          value={row.targetField}
+                          onChange={(e) => {
+                            const tf = activeModule?.fields.find((f) => f.name === e.target.value);
+                            handleUpdateRow(row.id, {
+                              targetField: e.target.value,
+                              targetType: tf?.type ?? row.targetType,
+                              isPrimaryKey: Boolean(tf?.isPrimaryKey),
+                              nullable: tf ? !tf.required : row.nullable,
+                            });
+                          }}
+                          className="w-full min-w-[165px] px-2.5 py-1.5 font-mono text-xs border border-slate-200 rounded-md bg-white text-blue-800 font-medium"
+                        >
+                          {activeModule && !activeModule.fields.some((f) => f.name === row.targetField) && (
+                            <option value={row.targetField}>{row.targetField}</option>
+                          )}
+                          {(activeModule?.fields ?? []).map((tf) => (
+                            <option key={tf.id} value={tf.name}>
+                              {tf.name} · {tf.label} ({tf.type})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <select
+                          aria-label="转换规则类型"
+                          value={row.transformType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as TransformType;
+                            const opt = TRANSFORM_OPTIONS.find((o) => o.value === nextType);
+                            handleUpdateRow(row.id, {
+                              transformType: nextType,
+                              transformRuleText: opt?.defaultRule ?? '原样透传',
+                            });
+                          }}
+                          className="w-full min-w-[130px] px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-800"
+                        >
+                          {TRANSFORM_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {paramEnabled ? (
+                          <input
+                            aria-label="转换参数"
+                            value={row.transformRuleText}
+                            onChange={(e) => handleUpdateRow(row.id, { transformRuleText: e.target.value })}
+                            className="w-full min-w-[160px] px-2.5 py-1.5 text-xs border border-slate-200 rounded-md text-slate-700"
+                          />
+                        ) : (
+                          <span className="block px-2.5 py-1.5 text-xs text-slate-500 bg-slate-50/80 border border-slate-100 rounded-md select-none">
+                            无需参数
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          aria-label="默认值"
+                          value={row.defaultValue}
+                          onChange={(e) => handleUpdateRow(row.id, { defaultValue: e.target.value })}
+                          placeholder="-"
+                          className="w-24 px-2 py-1.5 font-mono text-xs border border-slate-200 rounded-md text-slate-700"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`标记 ${row.targetField} 为主键`}
+                          checked={row.isPrimaryKey}
+                          onChange={(e) => handleUpdateRow(row.id, { isPrimaryKey: e.target.checked })}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`允许 ${row.targetField} 为空`}
+                          checked={row.nullable}
+                          onChange={(e) => handleUpdateRow(row.id, { nullable: e.target.checked })}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                        />
+                      </td>
+                      <td className="py-2.5 pl-3 pr-5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRow(row.id)}
+                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                          title="删除此映射"
+                          aria-label="删除此映射"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Live Transformation Preview */}
+      {/* Collapsible Live Transformation Preview */}
       <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
-        <div className="px-5 py-3 border-b border-slate-200/80 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">转换结果预览</h3>
-        </div>
-        <div className="grid grid-cols-2 divide-x divide-slate-200">
-          <div className="p-5">
-            <div className="text-xs font-medium text-slate-500 mb-2">源端数据</div>
-            <pre className="p-4 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-800 overflow-x-auto leading-relaxed">
-              {JSON.stringify(previewPair.raw, null, 2)}
-            </pre>
-          </div>
-          <div className="p-5">
-            <div className="text-xs font-medium text-blue-700 mb-2">
-              目标写入 ({activeModule?.targetTable})
+        <button
+          type="button"
+          onClick={() => setPreviewExpanded((prev) => !prev)}
+          className="w-full px-5 py-3 border-b border-slate-200/80 flex items-center justify-between hover:bg-slate-50/70 transition-colors"
+        >
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+            {previewExpanded ? (
+              <ChevronDown className="w-4 h-4 text-slate-400" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            )}
+            <span>转换结果实时预览</span>
+          </span>
+          <span className="text-xs text-slate-500">{previewExpanded ? '收起' : '展开'}</span>
+        </button>
+        {previewExpanded && (
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+            <div className="p-5">
+              <div className="text-xs font-medium text-slate-600 mb-2">源端采样数据</div>
+              <pre className="p-4 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-800 overflow-x-auto leading-relaxed">
+                {JSON.stringify(previewPair.raw, null, 2)}
+              </pre>
             </div>
-            <pre className="p-4 text-xs font-mono bg-slate-900 text-emerald-300 rounded-lg overflow-x-auto leading-relaxed">
-              {JSON.stringify(previewPair.transformed, null, 2)}
-            </pre>
+            <div className="p-5">
+              <div className="text-xs font-medium text-blue-700 mb-2">
+                目标写入 ({activeModule?.targetTable})
+              </div>
+              <pre className="p-4 text-xs font-mono bg-slate-900 text-emerald-300 rounded-lg overflow-x-auto leading-relaxed">
+                {JSON.stringify(previewPair.transformed, null, 2)}
+              </pre>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* In-App Unsaved Changes Confirmation Dialog */}
+      {pendingSwitchTaskId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 backdrop-blur-[1px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPendingSwitchTaskId(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="unsaved-mapping-title"
+            className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden"
+          >
+            <div className="p-5 flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 id="unsaved-mapping-title" className="text-sm font-semibold text-slate-900">
+                  当前任务的字段映射尚未保存
+                </h3>
+                <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                  直接切换同步任务将丢弃当前未保存的修改。你可以先保存再切换，或放弃本次更改。
+                </p>
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingSwitchTaskId(null)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200/70 rounded-lg transition-colors"
+              >
+                继续编辑
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = pendingSwitchTaskId;
+                  setPendingSwitchTaskId(null);
+                  setDirty(false);
+                  setSelectedTaskId(targetId);
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg transition-colors"
+              >
+                放弃更改并切换
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = pendingSwitchTaskId;
+                  onSaveMappings(activeTask.id, draftMappings);
+                  setDirty(false);
+                  setPendingSwitchTaskId(null);
+                  setSelectedTaskId(targetId);
+                }}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+              >
+                保存并切换
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

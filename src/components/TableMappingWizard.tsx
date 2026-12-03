@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
@@ -91,6 +92,8 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
   );
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  // 防止加载 Profile 后被 sourceId 变化触发的 useEffect 覆盖 tableRows
+  const skipNextResetRef = useRef(false);
 
   // Step 1: Source & Target connections
   const [sourceId, setSourceId] = useState<string>(
@@ -156,6 +159,22 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
   const [diffRows, setDiffRows] = useState<DiffSummaryRow[]>([]);
   const [selectedDiffTable, setSelectedDiffTable] = useState<string>('');
 
+  const isSameEndpoint = Boolean(sourceId && sourceId === targetSourceId && sourceDb === targetDb);
+
+  useEffect(() => {
+    if (!optionsOpen && !keyModalTable && !fieldModalTable && !profileModalMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOptionsOpen(false);
+        setKeyModalTable(null);
+        setFieldModalTable(null);
+        setProfileModalMode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [optionsOpen, keyModalTable, fieldModalTable, profileModalMode]);
+
   const sourceDs = useMemo(
     () => dbSources.find((d) => d.id === sourceId) ?? dbSources[0],
     [dbSources, sourceId],
@@ -198,6 +217,11 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
 
   // Synchronize tableRows when sourceDs changes
   useEffect(() => {
+    if (skipNextResetRef.current) {
+      skipNextResetRef.current = false;
+      return;
+    }
+
     const srcTables = sourceDs?.tables ?? [];
     if (editingTask?.tableConfig?.tableMappings?.length && sourceId === editingTask.sourceId) {
       setTableRows(editingTask.tableConfig.tableMappings);
@@ -454,12 +478,16 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
   };
 
   const handleLoadProfile = (prof: SavedProfile) => {
+    if (prof.sourceId !== sourceId) {
+      skipNextResetRef.current = true;
+    }
     setSourceId(prof.sourceId);
     setSourceDb(prof.sourceDb);
     setTargetSourceId(prof.targetSourceId);
     setTargetDb(prof.targetDb);
     setDeployMode(prof.deployMode);
     setTableRows(prof.tableRows);
+    setActiveRowTable(prof.tableRows[0]?.sourceTable || '');
     setOptions(prof.options);
     setProfileModalMode(null);
     onNotify('info', `已加载配置文件「${prof.name}」`);
@@ -484,7 +512,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
   return (
     <div className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col min-h-[680px]">
       {/* Top Bar: Back + Stepper */}
-      <div className="px-6 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-4">
+      <div className="px-6 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -508,7 +536,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
               {idx > 0 && <span className="text-slate-300">/</span>}
               <button
                 type="button"
-                disabled={s.num === 3 && diffRows.length === 0}
+                disabled={(s.num === 2 && isSameEndpoint) || (s.num === 3 && diffRows.length === 0)}
                 onClick={() => setStep(s.num)}
                 className={`px-2 py-1 rounded transition-colors whitespace-nowrap ${
                   step === s.num
@@ -523,12 +551,12 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
         </div>
       </div>
 
-      {/* Navicat-Style Visual Source -> Target Header Banner */}
-      <div className="px-8 py-5 border-b border-slate-200 bg-white flex items-center justify-center gap-6">
+      {/* Visual Source -> Target Header Banner */}
+      <div className="px-6 lg:px-8 py-4 border-b border-slate-200 bg-white flex items-center justify-center gap-6">
         <div className="flex items-center gap-3.5 min-w-0 justify-end flex-1">
           <div className="text-right min-w-0">
             <div className="text-sm font-semibold text-slate-900 truncate">
-              {sourceDs?.name} - {sourceDs?.environment} - {sourceDs?.dbEngine}
+              {sourceDs?.name} · {sourceDs?.environment} · {sourceDs?.dbEngine}
             </div>
             <div className="text-xs font-mono text-slate-500 mt-0.5 truncate">{sourceDb}</div>
           </div>
@@ -545,25 +573,33 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
           </div>
           <div className="text-left min-w-0">
             <div className="text-sm font-semibold text-slate-900 truncate">
-              {targetDs?.name} - {targetDs?.environment} - {targetDs?.dbEngine}
+              {targetDs?.name} · {targetDs?.environment} · {targetDs?.dbEngine}
             </div>
             <div className="text-xs font-mono text-slate-500 mt-0.5 truncate">{targetDb}</div>
           </div>
         </div>
       </div>
 
-      {/* STEP 1: Source & Target Connection + Info Readout (Navicat Screen 2) */}
+      {/* STEP 1: Source & Target Connection */}
       {step === 1 && (
-        <div className="flex-1 px-10 py-8 flex flex-col justify-between">
-          <div className="space-y-8">
-            {/* Connection Selectors with Center Swap Button */}
+        <div className="flex-1 px-6 lg:px-10 py-7 flex flex-col justify-between">
+          <div className="space-y-7">
+            {isSameEndpoint && (
+              <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2 text-xs text-amber-800">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                <span>源数据库与目标数据库指向同一实例和库名（{sourceDb}），请更换目标连接或目标库后再继续。</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-11 gap-4 items-center">
-              {/* Source Column */}
               <div className="col-span-5 space-y-4">
                 <div className="text-base font-semibold text-blue-700">源</div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">连接:</label>
+                  <label htmlFor="wizard-source-conn" className="block text-xs font-medium text-slate-600 mb-1.5">
+                    连接
+                  </label>
                   <select
+                    id="wizard-source-conn"
                     value={sourceId}
                     onChange={(e) => {
                       const nextId = e.target.value;
@@ -571,7 +607,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                       const ds = dbSources.find((d) => d.id === nextId);
                       if (ds?.databaseName) setSourceDb(ds.databaseName);
                     }}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900"
                   >
                     {dbSources.map((ds) => (
                       <option key={ds.id} value={ds.id}>
@@ -581,11 +617,14 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">数据库:</label>
+                  <label htmlFor="wizard-source-db" className="block text-xs font-medium text-slate-600 mb-1.5">
+                    数据库
+                  </label>
                   <select
+                    id="wizard-source-db"
                     value={sourceDb}
                     onChange={(e) => setSourceDb(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md bg-white text-slate-900"
                   >
                     {sourceDatabases.map((db) => (
                       <option key={db} value={db}>
@@ -596,24 +635,26 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 </div>
               </div>
 
-              {/* Center Swap Control */}
               <div className="col-span-1 flex justify-center pt-6">
                 <button
                   type="button"
                   onClick={handleSwapConnections}
                   title="互换源与目标"
+                  aria-label="互换源与目标"
                   className="p-2.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg transition-colors"
                 >
                   <ArrowLeftRight className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Target Column */}
               <div className="col-span-5 space-y-4">
                 <div className="text-base font-semibold text-blue-700">目标</div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">连接:</label>
+                  <label htmlFor="wizard-target-conn" className="block text-xs font-medium text-slate-600 mb-1.5">
+                    连接
+                  </label>
                   <select
+                    id="wizard-target-conn"
                     value={targetSourceId}
                     onChange={(e) => {
                       const nextId = e.target.value;
@@ -621,7 +662,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                       const ds = dbSources.find((d) => d.id === nextId);
                       if (ds?.databaseName) setTargetDb(ds.databaseName);
                     }}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900"
                   >
                     {dbSources.map((ds) => (
                       <option key={ds.id} value={ds.id}>
@@ -631,11 +672,14 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">数据库:</label>
+                  <label htmlFor="wizard-target-db" className="block text-xs font-medium text-slate-600 mb-1.5">
+                    数据库
+                  </label>
                   <select
+                    id="wizard-target-db"
                     value={targetDb}
                     onChange={(e) => setTargetDb(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md bg-white text-slate-900"
                   >
                     {targetDatabases.map((db) => (
                       <option key={db} value={db}>
@@ -647,28 +691,23 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
               </div>
             </div>
 
-            {/* Metadata Info Comparison Grid */}
             <div className="grid grid-cols-11 gap-4 pt-6 border-t border-slate-200">
               <div className="col-span-5">
-                <div className="text-sm font-semibold text-blue-700 mb-3">信息</div>
+                <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">源端连接信息</div>
                 <dl className="grid grid-cols-3 gap-y-2 text-xs">
-                  <dt className="text-slate-500">数据来源:</dt>
+                  <dt className="text-slate-500">数据来源</dt>
                   <dd className="col-span-2 text-slate-900 truncate">{sourceDs?.dataOrigin ?? '--'}</dd>
-                  <dt className="text-slate-500">部署环境:</dt>
+                  <dt className="text-slate-500">部署环境</dt>
                   <dd className="col-span-2 text-slate-900">{sourceDs?.environment ?? '--'}</dd>
-                  <dt className="text-slate-500">数据源编码:</dt>
+                  <dt className="text-slate-500">数据源编码</dt>
                   <dd className="col-span-2 font-mono text-slate-900">{sourceDs?.code ?? '--'}</dd>
-                  <dt className="text-slate-500">连接类型:</dt>
-                  <dd className="col-span-2 text-slate-900">{sourceDs?.dbEngine ?? '--'}</dd>
-                  <dt className="text-slate-500">连接名称:</dt>
-                  <dd className="col-span-2 text-slate-900">{sourceDs?.name ?? '--'}</dd>
-                  <dt className="text-slate-500">主机:</dt>
-                  <dd className="col-span-2 font-mono tabular-nums text-slate-900">{sourceDs?.host ?? '--'}</dd>
-                  <dt className="text-slate-500">端口:</dt>
-                  <dd className="col-span-2 font-mono tabular-nums text-slate-900">{sourceDs?.port ?? '--'}</dd>
-                  <dt className="text-slate-500">服务器版本:</dt>
+                  <dt className="text-slate-500">连接地址</dt>
                   <dd className="col-span-2 font-mono tabular-nums text-slate-900">
-                    {sourceDs?.serverVersion ?? '8.0.36'}
+                    {sourceDs?.host ?? '--'}:{sourceDs?.port ?? '--'}
+                  </dd>
+                  <dt className="text-slate-500">引擎版本</dt>
+                  <dd className="col-span-2 font-mono tabular-nums text-slate-900">
+                    {sourceDs?.dbEngine ?? '--'} {sourceDs?.serverVersion ?? '8.0.36'}
                   </dd>
                 </dl>
               </div>
@@ -678,35 +717,33 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
               </div>
 
               <div className="col-span-5">
-                <div className="text-sm font-semibold text-blue-700 mb-3">信息</div>
+                <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">目标连接信息</div>
                 <dl className="grid grid-cols-3 gap-y-2 text-xs">
-                  <dt className="text-slate-500">数据来源:</dt>
+                  <dt className="text-slate-500">数据来源</dt>
                   <dd className="col-span-2 text-slate-900 truncate">{targetDs?.dataOrigin ?? '--'}</dd>
-                  <dt className="text-slate-500">部署环境:</dt>
+                  <dt className="text-slate-500">部署环境</dt>
                   <dd className="col-span-2 text-slate-900">{targetDs?.environment ?? '--'}</dd>
-                  <dt className="text-slate-500">数据源编码:</dt>
+                  <dt className="text-slate-500">数据源编码</dt>
                   <dd className="col-span-2 font-mono text-slate-900">{targetDs?.code ?? '--'}</dd>
-                  <dt className="text-slate-500">连接类型:</dt>
-                  <dd className="col-span-2 text-slate-900">{targetDs?.dbEngine ?? '--'}</dd>
-                  <dt className="text-slate-500">连接名称:</dt>
-                  <dd className="col-span-2 text-slate-900">{targetDs?.name ?? '--'}</dd>
-                  <dt className="text-slate-500">主机:</dt>
-                  <dd className="col-span-2 font-mono tabular-nums text-slate-900">{targetDs?.host ?? '--'}</dd>
-                  <dt className="text-slate-500">端口:</dt>
-                  <dd className="col-span-2 font-mono tabular-nums text-slate-900">{targetDs?.port ?? '--'}</dd>
-                  <dt className="text-slate-500">服务器版本:</dt>
+                  <dt className="text-slate-500">连接地址</dt>
                   <dd className="col-span-2 font-mono tabular-nums text-slate-900">
-                    {targetDs?.serverVersion ?? '15.4'}
+                    {targetDs?.host ?? '--'}:{targetDs?.port ?? '--'}
+                  </dd>
+                  <dt className="text-slate-500">引擎版本</dt>
+                  <dd className="col-span-2 font-mono tabular-nums text-slate-900">
+                    {targetDs?.dbEngine ?? '--'} {targetDs?.serverVersion ?? '15.4'}
                   </dd>
                 </dl>
               </div>
             </div>
 
-            {/* Compact Task Metadata Bar */}
             <div className="pt-6 border-t border-slate-200 grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">任务名称</label>
+                <label htmlFor="wizard-task-name" className="block text-xs font-medium text-slate-600 mb-1.5">
+                  任务名称
+                </label>
                 <input
+                  id="wizard-task-name"
                   value={taskName}
                   onChange={(e) => setTaskName(e.target.value)}
                   placeholder={`${sourceDb} → ${targetDb} 表映射同步`}
@@ -714,8 +751,11 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">归属功能模块</label>
+                <label htmlFor="wizard-target-mod" className="block text-xs font-medium text-slate-600 mb-1.5">
+                  归属功能模块
+                </label>
                 <select
+                  id="wizard-target-mod"
                   value={targetModuleId}
                   onChange={(e) => setTargetModuleId(e.target.value)}
                   className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
@@ -728,8 +768,11 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">调度同步规则</label>
+                <label htmlFor="wizard-rule" className="block text-xs font-medium text-slate-600 mb-1.5">
+                  调度同步规则
+                </label>
                 <select
+                  id="wizard-rule"
                   value={ruleId}
                   onChange={(e) => setRuleId(e.target.value)}
                   className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
@@ -742,10 +785,11 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                <label htmlFor="wizard-notify" className="block text-xs font-medium text-slate-600 mb-1.5">
                   失败通知地址（Webhook/接收人）
                 </label>
                 <input
+                  id="wizard-notify"
                   value={failureNotifyTarget}
                   onChange={(e) => setFailureNotifyTarget(e.target.value)}
                   placeholder="可选，Webhook URL 或接收人邮箱/账号"
@@ -757,10 +801,9 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
         </div>
       )}
 
-      {/* STEP 2: Multi-Table Mapping Matrix (Navicat Screen 1) */}
+      {/* STEP 2: Multi-Table Mapping Matrix */}
       {step === 2 && (
         <div className="flex-1 flex flex-col">
-          {/* Quick filter bar */}
           <div className="px-6 py-2.5 border-b border-slate-200 bg-slate-50/50 flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-3 text-xs text-slate-600 flex-wrap">
               <span className="tabular-nums">
@@ -801,7 +844,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
               )}
             </div>
             <div className="relative w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={tableSearch}
                 onChange={(e) => setTableSearch(e.target.value)}
@@ -811,8 +854,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
             </div>
           </div>
 
-          {/* Spreadsheet-Style Table Mapping Grid */}
-          <div className="flex-1 overflow-auto max-h-[420px] border-b border-slate-200">
+          <div className="flex-1 overflow-auto min-h-[360px] border-b border-slate-200">
             <table className="w-full text-left border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-600 font-medium">
                 <tr>
@@ -850,99 +892,99 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                   </tr>
                 ) : (
                   filteredTableRows.map((row) => {
-                  const isActive = activeRowTable === row.sourceTable;
-                  return (
-                    <tr
-                      key={row.sourceTable}
-                      onClick={() => setActiveRowTable(row.sourceTable)}
-                      className={`transition-colors ${
-                        isActive ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td className="py-2 pl-6 pr-4 border-r border-slate-200 font-mono text-slate-900">
-                        {row.sourceTable}
-                      </td>
-                      <td
-                        className={`py-2 px-3 border-r border-slate-200 text-center ${
-                          isActive && row.selected ? 'bg-blue-600/10' : ''
+                    const isActive = activeRowTable === row.sourceTable;
+                    return (
+                      <tr
+                        key={row.sourceTable}
+                        onClick={() => setActiveRowTable(row.sourceTable)}
+                        className={`transition-colors ${
+                          isActive ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={row.selected}
-                          onChange={() => handleToggleRow(row.sourceTable)}
-                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
-                        />
-                      </td>
-                      <td className="py-1.5 px-3 border-r border-slate-200">
-                        {row.selected ? (
-                          <select
-                            value={row.targetTable}
-                            onChange={(e) =>
-                              handleUpdateRow(row.sourceTable, { targetTable: e.target.value })
-                            }
-                            className="w-full px-2 py-1 text-xs font-mono border border-slate-200 rounded bg-white text-slate-900 focus:outline-none focus:border-blue-600"
-                          >
-                            <option value="">-- 选择目标表 --</option>
-                            {!targetAvailableTables.includes(row.targetTable) && row.targetTable && (
-                              <option value={row.targetTable}>{row.targetTable}</option>
-                            )}
-                            {targetAvailableTables.map((t) => (
-                              <option key={t} value={t}>
-                                {t}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-slate-300 font-mono">{row.targetTable || ''}</span>
-                        )}
-                      </td>
-                      <td className="py-2 px-4 border-r border-slate-200">
-                        {row.selected ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setKeyModalTable(row.sourceTable);
-                            }}
-                            className="inline-flex items-center gap-1.5 text-left text-blue-700 hover:underline font-medium"
-                          >
-                            <span>
-                              {row.keyMappingMode === 'default'
-                                ? '默认'
-                                : `自定义 (${row.keyColumns.join(', ')})`}
-                            </span>
-                            <span className="text-[11px] text-slate-400 font-normal">设置</span>
-                          </button>
-                        ) : null}
-                      </td>
-                      <td className="py-2 pl-4 pr-6">
-                        {row.selected ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFieldModalTable(row.sourceTable);
-                            }}
-                            className="inline-flex items-center gap-1.5 text-left text-blue-700 hover:underline font-medium"
-                          >
-                            <span>
-                              {row.fieldMappingMode === 'default'
-                                ? '默认'
-                                : `自定义 (${(row.customFieldPairs ?? []).filter((p) => p.enabled).length}列)`}
-                            </span>
-                            <span className="text-[11px] text-slate-400 font-normal">设置</span>
-                          </button>
-                        ) : null}
-                      </td>
-                    </tr>
-                  );
-                }))}
+                        <td className="py-2 pl-6 pr-4 border-r border-slate-200 font-mono text-slate-900">
+                          {row.sourceTable}
+                        </td>
+                        <td
+                          className={`py-2 px-3 border-r border-slate-200 text-center ${
+                            isActive && row.selected ? 'bg-blue-600/10' : ''
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={row.selected}
+                            onChange={() => handleToggleRow(row.sourceTable)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-1.5 px-3 border-r border-slate-200">
+                          {row.selected ? (
+                            <select
+                              value={row.targetTable}
+                              onChange={(e) =>
+                                handleUpdateRow(row.sourceTable, { targetTable: e.target.value })
+                              }
+                              className="w-full px-2 py-1 text-xs font-mono border border-slate-200 rounded bg-white text-slate-900"
+                            >
+                              <option value="">-- 选择目标表 --</option>
+                              {!targetAvailableTables.includes(row.targetTable) && row.targetTable && (
+                                <option value={row.targetTable}>{row.targetTable}</option>
+                              )}
+                              {targetAvailableTables.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-slate-300 font-mono">{row.targetTable || ''}</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-4 border-r border-slate-200">
+                          {row.selected ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setKeyModalTable(row.sourceTable);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-left text-blue-700 hover:underline font-medium"
+                            >
+                              <span>
+                                {row.keyMappingMode === 'default'
+                                  ? '默认'
+                                  : `自定义 (${row.keyColumns.join(', ')})`}
+                              </span>
+                              <span className="text-[11px] text-slate-500 font-normal">设置</span>
+                            </button>
+                          ) : null}
+                        </td>
+                        <td className="py-2 pl-4 pr-6">
+                          {row.selected ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setFieldModalTable(row.sourceTable);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-left text-blue-700 hover:underline font-medium"
+                            >
+                              <span>
+                                {row.fieldMappingMode === 'default'
+                                  ? '默认'
+                                  : `自定义 (${(row.customFieldPairs ?? []).filter((p) => p.enabled).length}列)`}
+                              </span>
+                              <span className="text-[11px] text-slate-500 font-normal">设置</span>
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
 
-          {/* Radio Deploy Mode Selector (exact Navicat pattern) */}
           <div className="px-6 py-4 space-y-2.5 bg-white">
             <label className="flex items-center gap-2.5 text-xs text-slate-800 cursor-pointer">
               <input
@@ -953,7 +995,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 className="text-blue-600 focus:ring-blue-600"
               />
               <span>
-                <strong>比较 &amp; 预览</strong> - 比较数据后显示比较结果和部署预览。
+                <strong>比较 &amp; 预览</strong> — 比较差异后展示变更行数与部署 SQL 预览。
               </span>
             </label>
             <label className="flex items-center gap-2.5 text-xs text-slate-800 cursor-pointer">
@@ -965,9 +1007,22 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 className="text-blue-600 focus:ring-blue-600"
               />
               <span>
-                <strong>比较 &amp; 部署</strong> - 比较数据后立即部署。
+                <strong>比较 &amp; 部署</strong> — 比较完成后直接写入目标库并执行同步。
               </span>
             </label>
+
+            {(options.deleteRecords || deployMode === 'deploy') && (
+              <div className="mt-2 px-3.5 py-2 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2 text-xs text-rose-800">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>
+                  {options.deleteRecords && deployMode === 'deploy'
+                    ? '高危提示：已开启「删除目标多余记录 (DELETE)」且选择直接部署，执行后将立即删除目标表中的多余行。'
+                    : options.deleteRecords
+                      ? '已开启「删除目标多余记录 (DELETE)」，建议先使用「比较 & 预览」确认待删行数。'
+                      : '已选择「比较 & 部署」，点击下方按钮将跳过 SQL 预览并直接写入目标库。'}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1016,15 +1071,15 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
             <div className="text-xs font-semibold text-slate-900 mb-2">
               部署预览脚本 ({activeDiff?.sourceTable} → {activeDiff?.targetTable})
             </div>
-            <pre className="p-4 text-xs font-mono leading-relaxed bg-slate-900 text-slate-100 rounded-lg overflow-x-auto max-h-[210px]">
+            <pre className="p-4 text-xs font-mono leading-relaxed bg-slate-900 text-slate-100 rounded-lg overflow-x-auto max-h-[240px]">
               {activeDiff?.previewSql}
             </pre>
           </div>
         </div>
       )}
 
-      {/* Bottom Action Bar (Exact Navicat Bottom Bar Layout) */}
-      <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
+      {/* Bottom Action Bar */}
+      <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -1045,9 +1100,13 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
           <button
             type="button"
             onClick={() => setOptionsOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap ${
+              options.deleteRecords
+                ? 'text-rose-700 bg-rose-50 border-rose-300 hover:bg-rose-100/70'
+                : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
+            }`}
           >
-            <Settings2 className="w-3.5 h-3.5 text-slate-500" />
+            <Settings2 className="w-3.5 h-3.5" />
             <span>
               选项 (
               {[
@@ -1066,8 +1125,9 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
           {step === 1 && (
             <button
               type="button"
+              disabled={isSameEndpoint}
               onClick={() => setStep(2)}
-              className="px-5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap"
+              className="px-5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap disabled:opacity-50"
             >
               下一步
             </button>
@@ -1094,10 +1154,14 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 type="button"
                 onClick={handleCompareAction}
                 disabled={selectedRows.length === 0 || comparing || deploying}
-                className="inline-flex items-center gap-1.5 px-5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap disabled:opacity-50"
+                className={`inline-flex items-center gap-1.5 px-5 py-1.5 text-xs font-medium text-white rounded-md transition-colors whitespace-nowrap disabled:opacity-50 ${
+                  deployMode === 'deploy'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
               >
                 {(comparing || deploying) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{deployMode === 'preview' ? '比较 & 预览' : '比较 & 部署'}</span>
+                <span>{deployMode === 'preview' ? '比较 & 预览' : '比较 & 立即部署'}</span>
               </button>
             </>
           )}
@@ -1134,11 +1198,16 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
 
       {/* Modal: 同步选项 */}
       {optionsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4">
-          <div className="w-full max-w-md bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setOptionsOpen(false);
+          }}
+        >
+          <div role="dialog" aria-modal="true" className="w-full max-w-md bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="text-sm font-semibold text-slate-900">数据同步选项</h4>
-              <button type="button" onClick={() => setOptionsOpen(false)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" aria-label="关闭弹窗" onClick={() => setOptionsOpen(false)} className="text-slate-400 hover:text-slate-700">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1161,14 +1230,14 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                 />
                 <span>更新记录 (UPDATE)</span>
               </label>
-              <label className="flex items-center gap-2.5 cursor-pointer">
+              <label className="flex items-center gap-2.5 cursor-pointer text-rose-700 font-medium">
                 <input
                   type="checkbox"
                   checked={options.deleteRecords}
                   onChange={(e) => setOptions({ ...options, deleteRecords: e.target.checked })}
-                  className="rounded border-slate-300 text-blue-600"
+                  className="rounded border-rose-300 text-rose-600"
                 />
-                <span>删除目标多余记录 (DELETE)</span>
+                <span>删除目标多余记录 (DELETE · 高危)</span>
               </label>
               <div className="pt-2 border-t border-slate-100 space-y-3">
                 <label className="flex items-center gap-2.5 cursor-pointer">
@@ -1209,13 +1278,18 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
 
       {/* Modal: 键映射配置 */}
       {keyModalRow && keyModalSchema && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4">
-          <div className="w-full max-w-md bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setKeyModalTable(null);
+          }}
+        >
+          <div role="dialog" aria-modal="true" className="w-full max-w-md bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="text-sm font-semibold text-slate-900 font-mono">
                 键映射 · {keyModalRow.sourceTable}
               </h4>
-              <button type="button" onClick={() => setKeyModalTable(null)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" aria-label="关闭弹窗" onClick={() => setKeyModalTable(null)} className="text-slate-400 hover:text-slate-700">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1279,13 +1353,18 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
 
       {/* Modal: 单表字段映射配置 */}
       {fieldModalRow && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4">
-          <div className="w-full max-w-xl bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setFieldModalTable(null);
+          }}
+        >
+          <div role="dialog" aria-modal="true" className="w-full max-w-xl bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="text-sm font-semibold text-slate-900 font-mono">
                 字段映射 · {fieldModalRow.sourceTable} → {fieldModalRow.targetTable || fieldModalRow.sourceTable}
               </h4>
-              <button type="button" onClick={() => setFieldModalTable(null)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" aria-label="关闭弹窗" onClick={() => setFieldModalTable(null)} className="text-slate-400 hover:text-slate-700">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1370,13 +1449,18 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
 
       {/* Modal: 保存 / 加载配置文件 */}
       {profileModalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4">
-          <div className="w-full max-w-md bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/25 backdrop-blur-[1px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setProfileModalMode(null);
+          }}
+        >
+          <div role="dialog" aria-modal="true" className="w-full max-w-md bg-white border border-slate-200/90 rounded-xl shadow-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="text-sm font-semibold text-slate-900">
                 {profileModalMode === 'save' ? '保存同步配置文件' : '加载同步配置文件'}
               </h4>
-              <button type="button" onClick={() => setProfileModalMode(null)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" aria-label="关闭弹窗" onClick={() => setProfileModalMode(null)} className="text-slate-400 hover:text-slate-700">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1435,6 +1519,7 @@ export const TableMappingWizard: React.FC<TableMappingWizardProps> = ({
                           onClick={() => handleDeleteProfile(p)}
                           className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md shrink-0"
                           title="删除配置文件"
+                          aria-label="删除配置文件"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
